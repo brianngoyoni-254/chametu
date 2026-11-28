@@ -12,7 +12,7 @@
 
 import { useEffect } from 'react'
 
-const SITE = 'https://www.chametu.co.ke'
+const SITE = 'https://chametu.co.ke'
 const NAME = 'Chametu'
 const DEFAULT_TITLE = `${NAME} | Chama Management Software in Kenya`
 const DEFAULT_DESC =

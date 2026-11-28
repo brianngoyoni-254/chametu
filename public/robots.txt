@@ -10,4 +10,4 @@ Disallow: /demo/
 Disallow: /reset-password
 Disallow: /forgot-password
 
-Sitemap: https://www.chametu.co.ke/sitemap.xml
+Sitemap: https://chametu.co.ke/sitemap.xml
