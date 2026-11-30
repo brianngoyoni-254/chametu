@@ -375,8 +375,8 @@ def start_signup_payment(*, name, email, password, phone_raw, chama_name, tier_n
 
     list_price, charge = price_for(tier_name)
 
-    if User.query.filter_by(email=email).first():
-        raise ValueError('An account with that email already exists. Please log in instead.')
+    # REMOVED: The check for existing user. The service layer (create_chama_account) 
+    # will handle reusing the existing user if they are not already a chairman.
 
     now = datetime.utcnow()
     in_progress = PendingSignup.query.filter(
@@ -544,9 +544,9 @@ def _mark_signup_review(signup_id, reason):
 def _finalize_signup(ps, source):
     signup_id = ps.id
 
-    if User.query.filter_by(email=ps.email).first():
-        return _mark_signup_review(signup_id, 'Payment received but email already registered.')
-
+    # If the user already exists, we only reject if they are already a Chairman (handled in create_chama_account)
+    # We no longer block just because they exist as a member.
+    
     phone_taken = User.query.filter_by(phone=ps.phone).first() is not None
     try:
         user, chama, member = signup_service.create_chama_account(
@@ -594,9 +594,13 @@ def _finalize_signup(ps, source):
         except Exception:
             logger.exception('receipt issuance failed for signup=%s', ps.id)
 
+    except ValueError as e:
+        # Catch the "Already a Chairman" error and mark review
+        db.session.rollback()
+        return _mark_signup_review(signup_id, str(e))
     except IntegrityError:
         db.session.rollback()
-        return _mark_signup_review(signup_id, 'Account could not be created.')
+        return _mark_signup_review(signup_id, 'Account could not be created due to a database conflict.')
 
     logger.info('SIGNUP COMPLETE (%s) signup=%s chama=%s', source, signup_id, ps.chama_id)
     try:
@@ -636,8 +640,8 @@ def start_trial_signup(*, name, email, password, phone_raw, chama_name, tier_nam
 
     price_for(tier_name)
 
-    if User.query.filter_by(email=email).first():
-        raise ValueError('An account with that email already exists. Please log in instead.')
+    # REMOVED: The check for existing user. The service layer (create_chama_account) 
+    # will handle reusing the existing user if they are not already a chairman.
 
     phone_taken = User.query.filter_by(phone=mpesa_phone).first() is not None
 
@@ -652,6 +656,9 @@ def start_trial_signup(*, name, email, password, phone_raw, chama_name, tier_nam
             password=password,
         )
         db.session.commit()
+    except ValueError as e:
+        db.session.rollback()
+        raise ValueError(str(e))
     except IntegrityError:
         db.session.rollback()
         raise ValueError('An account with that email already exists.')

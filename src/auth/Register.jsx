@@ -287,7 +287,9 @@ export default function Register() {
         setError('Unexpected response from server. Please try again.')
       }
     } catch (err) {
-      setError(err?.message || 'Could not start your signup. Please try again.')
+      const msg = err?.message || 'Could not start your signup. Please try again.'
+      setError(msg)
+      toast.error(msg) // <--- ADDED TOASTER
     } finally {
       setBusy(false)
     }
