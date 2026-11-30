@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import {
   FiMapPin, FiHeart, FiTwitter, FiLinkedin, FiMail,
 } from 'react-icons/fi'
+import { FaTiktok } from 'react-icons/fa'
 import logo from '../assets/logos.png'
 
 const COLUMNS = [
@@ -33,10 +34,12 @@ const COLUMNS = [
   },
 ]
 
+// `stroke` is only set for Feather (outline) icons; Font Awesome icons are filled.
 const SOCIAL = [
-  { icon: FiTwitter, label: 'Twitter', href: 'https://twitter.com/chametu' },
-  { icon: FiLinkedin, label: 'LinkedIn', href: 'https://linkedin.com/company/chametu' },
-  { icon: FiMail, label: 'Email', href: 'mailto:chametu.co.ke@gmail.com' },
+  { icon: FiTwitter, label: 'Twitter', href: 'https://twitter.com/chametu', stroke: 2.2 },
+  { icon: FiLinkedin, label: 'LinkedIn', href: 'https://linkedin.com/company/chametu', stroke: 2.2 },
+  { icon: FaTiktok, label: 'TikTok', href: 'https://www.tiktok.com/@chametu_' },
+  { icon: FiMail, label: 'Email', href: 'mailto:chametu.co.ke@gmail.com', stroke: 2.2 },
 ]
 
 const linkClass =
@@ -60,16 +63,16 @@ export default function Footer() {
             lend and grow together.
           </p>
           <div className="mt-5 flex items-center gap-2">
-            {SOCIAL.map(({ icon: Icon, label, href }) => (
+            {SOCIAL.map(({ icon: Icon, label, href, stroke }) => (
               <a
                 key={label}
                 href={href}
                 aria-label={label}
-                target="_blank"
+                target={href.startsWith('mailto:') ? undefined : '_blank'}
                 rel="noopener noreferrer"
                 className="grid h-9 w-9 place-items-center rounded-xl border border-line bg-paper text-ink-soft transition-all hover:-translate-y-0.5 hover:border-forest/40 hover:bg-forest/5 hover:text-forest"
               >
-                <Icon size={15} strokeWidth={2.2} />
+                <Icon size={15} {...(stroke ? { strokeWidth: stroke } : {})} />
               </a>
             ))}
           </div>
