@@ -36,7 +36,7 @@ const COLUMNS = [
 const SOCIAL = [
   { icon: FiTwitter, label: 'Twitter', href: 'https://twitter.com/chametu' },
   { icon: FiLinkedin, label: 'LinkedIn', href: 'https://linkedin.com/company/chametu' },
-  { icon: FiMail, label: 'Email', href: 'mailto:support@chametu.co.ke' },
+  { icon: FiMail, label: 'Email', href: 'mailto:chametu.co.ke@gmail.com' },
 ]
 
 const linkClass =
