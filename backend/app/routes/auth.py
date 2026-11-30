@@ -37,8 +37,8 @@ def send_verification_code():
     if not email:
         return jsonify({"message": "Email is required"}), 400
 
-    if User.query.filter_by(email=email).first():
-        return jsonify({"message": "An account with this email already exists."}), 400
+    # REMOVED: The check for existing user. Existing users can verify their email 
+    # to create a new chama or claim an invite.
 
     # Invalidate any previous unverified codes for this email
     EmailVerification.query.filter_by(email=email, verified=False).delete()

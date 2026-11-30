@@ -43,13 +43,29 @@ def create_chama_account(*, name, email, phone, chama_name, tier,
     if not ev:
         raise ValueError("Email address must be verified before creating an account.")
 
-    user = User(name=name, email=email, phone=phone)
-    if password_hash:
-        user.password_hash = password_hash
+    # Check if user already exists
+    user = User.query.filter_by(email=email).first()
+    
+    if user:
+        # Check if they are already a Chairman of another chama
+        existing_chairmanship = Member.query.filter_by(user_id=user.id, role="Chairman").first()
+        if existing_chairmanship:
+            raise ValueError("You are already a Chairman of another chama. You cannot create a second one.")
+        
+        # They exist but are not a chairman, so we reuse their existing User profile.
+        # Update their name/phone if they provided new ones.
+        user.name = name
+        if phone and not user.phone:
+            user.phone = phone
     else:
-        user.set_password(password)
-    db.session.add(user)
-    db.session.flush()
+        # Create a brand new user
+        user = User(name=name, email=email, phone=phone)
+        if password_hash:
+            user.password_hash = password_hash
+        else:
+            user.set_password(password)
+        db.session.add(user)
+        db.session.flush()
 
     chama = Chama(
         name=chama_name,
