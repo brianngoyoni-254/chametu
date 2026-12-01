@@ -3,7 +3,7 @@ import { useState, useRef, useEffect } from 'react'
 import { Outlet, Navigate, useLocation, useNavigate, Link } from 'react-router-dom'
 import {
   LogOut, Bell, Menu, CheckCheck, Trash2, X,
-  AlertTriangle, Info, CheckCircle2, ArrowRight, LayoutDashboard, Loader2,
+  AlertTriangle, Info, CheckCircle2, ArrowRight, Loader2,
   ArrowLeftRight,
 } from 'lucide-react'
 import MemberSidebar from './MemberSidebar'
@@ -82,6 +82,7 @@ function MemberShell() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [bellOpen, setBellOpen] = useState(false)
+  const [selectedNotif, setSelectedNotif] = useState(null)
   const bellRef = useRef(null)
 
   const { items, unread, markAllRead, markRead, dismiss, clearAll } = useNotifications()
@@ -115,10 +116,11 @@ function MemberShell() {
     navigate('/login')
   }
 
+  // NEW: Open notification in a modal instead of navigating immediately
   const openNotif = (n) => {
     markRead(n.id)
     setBellOpen(false)
-    if (n.link) navigate(n.link)
+    setSelectedNotif(n)
   }
 
   return (
@@ -132,7 +134,7 @@ function MemberShell() {
 
       <main className="min-w-0 flex-1">
         <div className="sticky top-0 z-30 border-b border-line/80 bg-paper/85 backdrop-blur-xl">
-          <div className="flex items-center gap-3 px-4 py-3.5 sm:gap-4 sm:px-6">
+          <div className="flex items-center gap-2 px-3 py-3.5 sm:gap-4 sm:px-6">
             <button
               onClick={() => setSidebarOpen(true)}
               className="flex h-9 w-9 flex-none items-center justify-center rounded-xl border border-line bg-card text-navy transition hover:border-forest hover:bg-forest/[0.04] lg:hidden"
@@ -142,27 +144,27 @@ function MemberShell() {
             </button>
 
             <div className="min-w-0 flex-1">
-              <h2 className="truncate font-display text-base font-bold text-navy">
+              <h2 className="truncate font-display text-[1rem] font-bold text-navy sm:text-base">
                 {title}
               </h2>
-              <p className="truncate text-[0.72rem] text-ink-soft">{subtitle}</p>
+              <p className="truncate text-[0.7rem] text-ink-soft sm:text-[0.72rem]">{subtitle}</p>
             </div>
 
-            {/* --- SWITCH TO ADMIN BUTTON --- */}
             {isAdmin && (
               <Link
                 to="/dashboard"
-                className="hidden items-center gap-2 rounded-xl border border-forest/20 bg-forest/[0.06] px-3 py-1.5 text-[0.75rem] font-semibold text-forest transition hover:bg-forest/10 sm:inline-flex"
+                className="inline-flex items-center justify-center rounded-xl border border-forest/20 bg-forest/[0.06] p-2 text-forest transition hover:bg-forest/10 sm:px-3 sm:py-1.5"
+                title="Switch to Admin Dashboard"
               >
-                <ArrowLeftRight size={13} /> 
-                <span className="hidden md:inline">Admin Dashboard</span>
+                <ArrowLeftRight size={15} className="shrink-0" />
+                <span className="hidden md:inline ml-2 text-[0.75rem] font-semibold">Admin Dashboard</span>
               </Link>
             )}
 
-            <div className="relative" ref={bellRef}>
+            <div className="relative flex-none" ref={bellRef}>
               <button
                 onClick={() => setBellOpen((v) => !v)}
-                className="relative flex h-9 w-9 flex-none items-center justify-center rounded-xl border border-line bg-card text-navy transition hover:border-forest"
+                className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-card text-navy transition hover:border-forest"
                 aria-label="Notifications"
                 aria-expanded={bellOpen}
               >
@@ -324,6 +326,57 @@ function MemberShell() {
           </div>
         </div>
       </main>
+
+      {/* NEW: Notification Modal */}
+      {selectedNotif && (
+        <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 px-4 pb-4 backdrop-blur-sm sm:items-center sm:pb-0">
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-card shadow-2xl animate-in slide-in-from-bottom-5 sm:slide-in-from-bottom-0 sm:zoom-in-95">
+            <div className="flex items-center justify-between border-b border-line px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className={`grid h-10 w-10 place-items-center rounded-xl ${(TONE[selectedNotif.type] || TONE.info).cls}`}>
+                  {(TONE[selectedNotif.type] || TONE.info).Icon && 
+                    (() => { const Icon = (TONE[selectedNotif.type] || TONE.info).Icon; return <Icon size={20} />; })()
+                  }
+                </span>
+                <div>
+                  <h3 className="font-display text-[1.1rem] font-bold text-navy">{selectedNotif.title}</h3>
+                  <p className="text-[0.75rem] text-ink-soft">{ago(selectedNotif.time)}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedNotif(null)}
+                className="rounded-lg p-2 text-ink-soft transition hover:bg-paper hover:text-navy"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="px-5 py-6">
+              <p className="text-[0.9rem] leading-relaxed text-ink-soft whitespace-pre-wrap">
+                {selectedNotif.desc}
+              </p>
+            </div>
+            <div className="border-t border-line bg-paper/50 px-5 py-4 flex justify-end gap-2">
+              <button
+                onClick={() => { dismiss(selectedNotif.id); setSelectedNotif(null) }}
+                className="rounded-xl px-4 py-2 text-[0.85rem] font-semibold text-red-600 transition hover:bg-red-50"
+              >
+                Delete
+              </button>
+              {selectedNotif.link && (
+                <button
+                  onClick={() => {
+                    navigate(selectedNotif.link)
+                    setSelectedNotif(null)
+                  }}
+                  className="rounded-xl bg-forest px-4 py-2 text-[0.85rem] font-semibold text-white transition hover:bg-forest-dark"
+                >
+                  View Details
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

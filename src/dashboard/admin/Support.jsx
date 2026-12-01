@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   LifeBuoy, Plus, MessageSquare, Clock, CheckCircle2, X, Send, Search,
-  Loader2, Lock, Bell
+  Loader2, Lock, Bell, Banknote, ShieldCheck
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useChama } from '../../context/ChamaContext'
@@ -27,7 +27,7 @@ const initials = (name) =>
   (name || '??').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 
 export default function Support() {
-  const { chama, currentMember } = useChama()
+  const { chama, currentMember, members, recordContribution } = useChama()
   const { user } = useAuth()
 
   const [tickets, setTickets] = useState([])
@@ -87,7 +87,6 @@ export default function Support() {
     }
   }
 
-  // Marks ticket as read and clears the badge
   const openTicket = async (t) => {
     setViewing(t)
     if (t.unreadCount > 0) {
@@ -96,9 +95,7 @@ export default function Support() {
         setTickets((prev) =>
           prev.map((x) => (x.id === t.id ? { ...x, unreadCount: 0 } : x)),
         )
-      } catch {
-        /* ignore */
-      }
+      } catch { /* ignore */ }
     }
   }
 
@@ -111,7 +108,6 @@ export default function Support() {
       })
       toast.success(internal ? 'Internal note added' : 'Reply sent')
       await refresh()
-      // Re-fetch just this ticket's latest state
       const fresh = await api(`/api/support/${ticket.id}`)
       setViewing(fresh)
     } catch (err) {
@@ -143,9 +139,9 @@ export default function Support() {
     <div className="mx-auto max-w-[1180px] space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3.5">
         <div>
-          <h1 className="font-display text-2xl font-bold text-navy">Support</h1>
+          <h1 className="font-display text-2xl font-bold text-navy">Support & Payments</h1>
           <p className="mt-1 text-sm text-ink-soft">
-            {chama?.name ? `Tickets from ${chama.name}` : 'All tickets'} — every issue raised by members of this chama
+            {chama?.name ? `Tickets from ${chama.name}` : 'All tickets'} — confirm M-Pesa payments and resolve issues.
             {totalUnread > 0 && (
               <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[0.7rem] font-bold text-red-700">
                 <Bell size={10} /> {totalUnread} new
@@ -215,14 +211,15 @@ export default function Support() {
           <div className="divide-y divide-line">
             {filtered.map((t) => {
               const unread = t.unreadCount || 0
+              const isPayment = t.subject.includes('[CONTRIBUTION]')
               return (
                 <button
                   key={t.id}
                   onClick={() => openTicket(t)}
                   className="flex w-full items-start gap-3 p-4 text-left hover:bg-forest/[0.03] transition"
                 >
-                  <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-forest/10 text-forest">
-                    <LifeBuoy size={15} />
+                  <span className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-lg ${isPayment ? 'bg-emerald/10 text-emerald' : 'bg-forest/10 text-forest'}`}>
+                    {isPayment ? <Banknote size={15} /> : <LifeBuoy size={15} />}
                     {unread > 0 && (
                       <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-red-600 px-1 text-[0.58rem] font-bold text-white">
                         {unread > 9 ? '9+' : unread}
@@ -238,6 +235,11 @@ export default function Support() {
                       <span className={`rounded-md px-2 py-0.5 text-[0.66rem] font-bold ${PRIORITY_META[t.priority]}`}>
                         {t.priority}
                       </span>
+                      {isPayment && (
+                        <span className="rounded-md bg-emerald text-white px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide">
+                          Verify Payment
+                        </span>
+                      )}
                     </div>
                     <p className={`mt-1 truncate text-navy ${unread > 0 ? 'font-bold' : 'font-semibold'}`}>
                       {t.subject}
@@ -264,9 +266,12 @@ export default function Support() {
       {viewing && (
         <TicketModal
           ticket={viewing}
+          members={members}
+          recordContribution={recordContribution}
           onClose={() => setViewing(null)}
           onReply={addReply}
           onStatus={changeStatus}
+          onRefresh={refresh}
         />
       )}
     </div>
@@ -360,9 +365,37 @@ function NewTicketModal({ onClose, onSubmit, requesterName }) {
   )
 }
 
-function TicketModal({ ticket, onClose, onReply, onStatus }) {
+function TicketModal({ ticket, members, recordContribution, onClose, onReply, onStatus, onRefresh }) {
   const [reply, setReply] = useState('')
   const [isInternal, setIsInternal] = useState(false)
+  const [approving, setApproving] = useState(false)
+  
+  // Payment specific state
+  const isPayment = ticket.subject.includes('[CONTRIBUTION]')
+  const [selectedMemberId, setSelectedMemberId] = useState('')
+  
+  // Parse the payment details from the ticket body
+  const payDetails = useMemo(() => {
+    if (!isPayment) return null
+    const desc = ticket.description || ''
+    const amountMatch = desc.match(/KSh ([\d,]+)/)
+    const codeMatch = desc.match(/\*\*M-Pesa Code:\*\* ([A-Z0-9]+)/)
+    const nameMatch = desc.match(/\*\*Sender Name:\*\* (.*)/)
+    
+    return {
+      amount: amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0,
+      code: codeMatch ? codeMatch[1] : '—',
+      name: nameMatch ? nameMatch[1].trim() : '—',
+    }
+  }, [isPayment, ticket.description])
+
+  // Auto-select member based on name match
+  useEffect(() => {
+    if (payDetails?.name && members) {
+      const match = members.find(m => m.name.toLowerCase().includes(payDetails.name.toLowerCase()))
+      if (match) setSelectedMemberId(match.id)
+    }
+  }, [payDetails, members])
 
   const submit = (e) => {
     e.preventDefault()
@@ -370,6 +403,23 @@ function TicketModal({ ticket, onClose, onReply, onStatus }) {
     onReply(ticket, reply, isInternal)
     setReply('')
     setIsInternal(false)
+  }
+
+  const handleApprovePayment = async () => {
+    if (!selectedMemberId) return toast.error('Please select the member to credit.')
+    if (!payDetails?.amount) return toast.error('Could not parse amount.')
+    
+    setApproving(true)
+    const res = await recordContribution(selectedMemberId, payDetails.amount, 'mpesa', payDetails.code)
+    if (res.ok) {
+      await onStatus(ticket, 'resolved')
+      toast.success('Payment confirmed and member credited!')
+      onClose()
+      onRefresh()
+    } else {
+      toast.error(res.message || 'Failed to record contribution.')
+      setApproving(false)
+    }
   }
 
   const inputCls =
@@ -392,14 +442,65 @@ function TicketModal({ ticket, onClose, onReply, onStatus }) {
               </span>
             </div>
             <h3 className="mt-1 truncate font-display font-semibold text-navy">{ticket.subject}</h3>
-            {ticket.requester && (
-              <p className="mt-0.5 text-[0.76rem] text-ink-soft">Raised by {ticket.requester}</p>
-            )}
           </div>
           <button onClick={onClose} className="ml-3 rounded-lg p-1.5 text-ink-soft hover:bg-paper">
             <X size={16} />
           </button>
         </div>
+
+        {/* If it's a payment ticket, show the Approve UI at the top */}
+        {isPayment && (
+          <div className="border-b border-line bg-emerald/[0.04] p-5">
+            <div className="flex items-center gap-3 mb-4">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald text-white">
+                <ShieldCheck size={20} />
+              </span>
+              <div>
+                <h4 className="font-display font-bold text-navy">Verify Contribution</h4>
+                <p className="text-[0.8rem] text-ink-soft">Match this M-Pesa payment to a member.</p>
+              </div>
+            </div>
+            
+            <div className="grid grid-cols-2 gap-3 mb-4 rounded-xl border border-line bg-white p-3">
+              <div>
+                <p className="text-[0.65rem] font-bold uppercase tracking-wider text-ink-soft">Amount</p>
+                <p className="font-mono text-lg font-bold text-navy">KSh {payDetails?.amount.toLocaleString()}</p>
+              </div>
+              <div>
+                <p className="text-[0.65rem] font-bold uppercase tracking-wider text-ink-soft">Code</p>
+                <p className="font-mono text-lg font-bold text-navy tracking-wider">{payDetails?.code}</p>
+              </div>
+              <div className="col-span-2 border-t border-line pt-2">
+                <p className="text-[0.65rem] font-bold uppercase tracking-wider text-ink-soft">Sender Name on M-Pesa</p>
+                <p className="text-sm font-semibold text-navy">{payDetails?.name}</p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <label className="flex-1">
+                <span className="mb-1.5 block text-[0.72rem] font-semibold text-ink-soft">Select Member to Credit</span>
+                <select 
+                  value={selectedMemberId} 
+                  onChange={(e) => setSelectedMemberId(e.target.value)}
+                  className="w-full rounded-xl border border-line px-3 py-2.5 text-sm font-semibold text-navy outline-none focus:border-forest"
+                >
+                  <option value="">Select member…</option>
+                  {members.map(m => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+              </label>
+              <button 
+                onClick={handleApprovePayment}
+                disabled={approving || !selectedMemberId}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-forest px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-forest-dark disabled:opacity-50"
+              >
+                {approving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
+                Confirm Received
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-paper/40 px-5 py-2.5">
           <span className="text-[0.72rem] font-semibold text-ink-soft">Status:</span>

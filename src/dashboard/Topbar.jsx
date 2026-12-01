@@ -1,9 +1,10 @@
 // src/dashboard/Topbar.jsx
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, Link } from 'react-router-dom'
 import {
   Menu, Search, Bell, Sun, Moon, CheckCheck, Trash2, X,
   AlertTriangle, Info, CheckCircle2, Settings, ArrowRight,
+  ArrowLeftRight,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useChama } from '../context/ChamaContext'
@@ -58,6 +59,7 @@ export default function Topbar({ onBurger }) {
   const { chama, currentMember } = useChama()
 
   const [bellOpen, setBellOpen] = useState(false)
+  const [selectedNotif, setSelectedNotif] = useState(null)
   const bellRef = useRef(null)
 
   const { items, unread, markAllRead, markRead, dismiss, clearAll } = useNotifications()
@@ -66,6 +68,7 @@ export default function Topbar({ onBurger }) {
   const chamaName = chama?.name || 'My Chama'
 
   const activeUser = currentMember || user
+  const isAdmin = ["Chairman", "Treasurer", "Secretary"].includes(activeUser?.role)
 
   const initials = useMemo(() => {
     if (!activeUser?.name) return '··'
@@ -98,14 +101,15 @@ export default function Topbar({ onBurger }) {
     try { localStorage.setItem('chametu_theme', next) } catch {}
   }
 
+  // NEW: Open notification in a modal
   const openNotif = (n) => {
     markRead(n.id)
     setBellOpen(false)
-    if (n.link) navigate(n.link)
+    setSelectedNotif(n)
   }
 
   return (
-    <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-line bg-paper/85 px-4 py-3 backdrop-blur sm:px-5">
+    <header className="sticky top-0 z-30 flex items-center gap-2 border-b border-line bg-paper/85 px-3 py-3 backdrop-blur sm:gap-3 sm:px-5">
       <button
         onClick={onBurger}
         className="hero:hidden flex flex-col gap-1 p-1.5"
@@ -117,10 +121,10 @@ export default function Topbar({ onBurger }) {
       </button>
 
       <div className="min-w-0 flex-1">
-        <h2 className="truncate font-display text-[1.02rem] font-semibold text-navy">
+        <h2 className="truncate font-display text-[1rem] font-semibold text-navy sm:text-[1.02rem]">
           {title}
         </h2>
-        <p className="truncate text-[0.72rem] text-ink-soft">{chamaName}</p>
+        <p className="truncate text-[0.7rem] text-ink-soft sm:text-[0.72rem]">{chamaName}</p>
       </div>
 
       <div className="hidden md:flex items-center gap-2 w-full max-w-[300px] border border-line rounded-xl px-3 py-2 bg-card text-ink-soft">
@@ -131,16 +135,27 @@ export default function Topbar({ onBurger }) {
         </span>
       </div>
 
+      {isAdmin && (
+        <Link
+          to="/member"
+          className="inline-flex items-center justify-center rounded-xl border border-forest/20 bg-forest/[0.06] p-2 text-forest transition hover:bg-forest/10 sm:px-3 sm:py-1.5"
+          title="Switch to Member Portal"
+        >
+          <ArrowLeftRight size={15} className="shrink-0" />
+          <span className="hidden md:inline ml-2 text-[0.75rem] font-semibold">Member Portal</span>
+        </Link>
+      )}
+
       <button
         onClick={toggleTheme}
-        className="w-9 h-9 rounded-xl border border-line bg-card text-navy grid place-items-center hover:border-forest transition"
+        className="w-9 h-9 flex-none rounded-xl border border-line bg-card text-navy grid place-items-center hover:border-forest transition"
         aria-label="Toggle theme"
       >
         <Sun size={15} strokeWidth={2} className="hidden [html[data-theme='dark']_&]:block" />
         <Moon size={15} strokeWidth={2} className="block [html[data-theme='dark']_&]:hidden" />
       </button>
 
-      <div className="relative" ref={bellRef}>
+      <div className="relative flex-none" ref={bellRef}>
         <button
           onClick={() => setBellOpen((v) => !v)}
           className="relative w-9 h-9 rounded-xl border border-line bg-card text-navy grid place-items-center hover:border-forest transition"
@@ -266,7 +281,7 @@ export default function Topbar({ onBurger }) {
         )}
       </div>
 
-      <div className="flex items-center gap-2.5 pl-2 ml-1 border-l border-line">
+      <div className="flex items-center gap-2 pl-2 ml-1 border-l border-line sm:gap-2.5">
         <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-forest to-emerald text-white grid place-items-center font-display font-bold text-[0.72rem] shrink-0">
           {initials}
         </span>
@@ -279,6 +294,57 @@ export default function Topbar({ onBurger }) {
           </div>
         </div>
       </div>
+
+      {/* NEW: Notification Modal */}
+      {selectedNotif && (
+        <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 px-4 pb-4 backdrop-blur-sm sm:items-center sm:pb-0">
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-card shadow-2xl animate-in slide-in-from-bottom-5 sm:slide-in-from-bottom-0 sm:zoom-in-95">
+            <div className="flex items-center justify-between border-b border-line px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className={`grid h-10 w-10 place-items-center rounded-xl ${(TONE[selectedNotif.type] || TONE.info).cls}`}>
+                  {(TONE[selectedNotif.type] || TONE.info).Icon && 
+                    (() => { const Icon = (TONE[selectedNotif.type] || TONE.info).Icon; return <Icon size={20} />; })()
+                  }
+                </span>
+                <div>
+                  <h3 className="font-display text-[1.1rem] font-bold text-navy">{selectedNotif.title}</h3>
+                  <p className="text-[0.75rem] text-ink-soft">{ago(selectedNotif.time)}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedNotif(null)}
+                className="rounded-lg p-2 text-ink-soft transition hover:bg-paper hover:text-navy"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="px-5 py-6">
+              <p className="text-[0.9rem] leading-relaxed text-ink-soft whitespace-pre-wrap">
+                {selectedNotif.desc}
+              </p>
+            </div>
+            <div className="border-t border-line bg-paper/50 px-5 py-4 flex justify-end gap-2">
+              <button
+                onClick={() => { dismiss(selectedNotif.id); setSelectedNotif(null) }}
+                className="rounded-xl px-4 py-2 text-[0.85rem] font-semibold text-red-600 transition hover:bg-red-50"
+              >
+                Delete
+              </button>
+              {selectedNotif.link && (
+                <button
+                  onClick={() => {
+                    navigate(selectedNotif.link)
+                    setSelectedNotif(null)
+                  }}
+                  className="rounded-xl bg-forest px-4 py-2 text-[0.85rem] font-semibold text-white transition hover:bg-forest-dark"
+                >
+                  View Details
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   )
 }

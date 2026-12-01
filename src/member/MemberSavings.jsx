@@ -1,5 +1,5 @@
 // src/member/MemberSavings.jsx
-import { PiggyBank, TrendingUp, Info, Loader2, Clock } from 'lucide-react'
+import { PiggyBank, TrendingUp, Info, Loader2, Clock, ArrowUpRight, ArrowDownLeft } from 'lucide-react'
 import { useMember } from '../context/MemberContext'
 
 function fmt(n) {
@@ -21,7 +21,7 @@ export default function MemberSavings() {
   const { savings, savingsHistory, isLoading } = useMember()
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-10">
       <div>
         <h1 className="font-display text-xl font-bold text-navy">My Savings</h1>
         <p className="mt-1 text-[0.86rem] text-ink-soft">
@@ -77,45 +77,85 @@ export default function MemberSavings() {
             <p className="mt-2 text-sm text-ink-soft">No savings activity yet.</p>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-line">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-line bg-paper/60 text-left text-[0.7rem] font-semibold uppercase tracking-wider text-ink-soft">
-                  <th className="px-4 py-2.5">Date</th>
-                  <th className="px-4 py-2.5">Type</th>
-                  <th className="px-4 py-2.5">Note</th>
-                  <th className="px-4 py-2.5 text-right">Amount</th>
-                  <th className="px-4 py-2.5 text-right">Balance</th>
-                </tr>
-              </thead>
-              <tbody>
-                {savingsHistory.map((h) => {
-                  const isWithdrawal = h.kind === 'withdrawal'
-                  return (
-                    <tr
-                      key={h.id}
-                      className="border-b border-line last:border-none transition hover:bg-forest/[0.02]"
-                    >
-                      <td className="px-4 py-3 text-ink-soft">{fmtDate(h.createdAt)}</td>
-                      <td className="px-4 py-3 capitalize font-medium text-navy">{h.kind}</td>
-                      <td className="px-4 py-3 text-ink-soft">{h.note || '—'}</td>
-                      <td
-                        className={`px-4 py-3 text-right font-mono font-semibold ${
-                          isWithdrawal ? 'text-red-600' : 'text-emerald'
-                        }`}
+          <>
+            {/* DESKTOP TABLE (hidden on mobile) */}
+            <div className="hidden sm:block overflow-hidden rounded-xl border border-line">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-line bg-paper/60 text-left text-[0.7rem] font-semibold uppercase tracking-wider text-ink-soft">
+                    <th className="px-4 py-2.5">Date</th>
+                    <th className="px-4 py-2.5">Type</th>
+                    <th className="px-4 py-2.5">Note</th>
+                    <th className="px-4 py-2.5 text-right">Amount</th>
+                    <th className="px-4 py-2.5 text-right">Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {savingsHistory.map((h) => {
+                    const isWithdrawal = h.kind === 'withdrawal'
+                    return (
+                      <tr
+                        key={h.id}
+                        className="border-b border-line last:border-none transition hover:bg-forest/[0.02]"
                       >
-                        {isWithdrawal ? '−' : '+'}
-                        {Number(h.amount || 0).toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-navy">
-                        {Number(h.balanceAfter || 0).toLocaleString()}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+                        <td className="px-4 py-3 text-ink-soft">{fmtDate(h.createdAt)}</td>
+                        <td className="px-4 py-3 capitalize font-medium text-navy">{h.kind}</td>
+                        <td className="px-4 py-3 text-ink-soft">{h.note || '—'}</td>
+                        <td
+                          className={`px-4 py-3 text-right font-mono font-semibold ${
+                            isWithdrawal ? 'text-red-600' : 'text-emerald'
+                          }`}
+                        >
+                          {isWithdrawal ? '−' : '+'}
+                          {Number(h.amount || 0).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-navy">
+                          {Number(h.balanceAfter || 0).toLocaleString()}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* MOBILE VERTICAL CARDS (hidden on desktop) */}
+            <div className="sm:hidden flex flex-col gap-3">
+              {savingsHistory.map((h) => {
+                const isWithdrawal = h.kind === 'withdrawal'
+                return (
+                  <div key={h.id} className="rounded-xl border border-line bg-card p-4 shadow-sm">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className={`grid h-8 w-8 place-items-center rounded-full ${isWithdrawal ? 'bg-red-50 text-red-600' : 'bg-emerald/10 text-emerald'}`}>
+                          {isWithdrawal ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />}
+                        </span>
+                        <div>
+                          <div className="text-[0.82rem] font-semibold text-navy capitalize">
+                            {h.kind}
+                          </div>
+                          <div className="text-[0.7rem] text-ink-soft">
+                            {fmtDate(h.createdAt)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className={`font-mono font-bold text-[0.95rem] ${isWithdrawal ? 'text-red-600' : 'text-emerald'}`}>
+                        {isWithdrawal ? '−' : '+'}{Number(h.amount || 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between rounded-lg bg-paper/60 px-3 py-2">
+                      <span className="text-[0.72rem] text-ink-soft truncate pr-2">
+                        {h.note || 'No note'}
+                      </span>
+                      <span className="text-[0.72rem] font-mono font-semibold text-navy whitespace-nowrap">
+                        Bal: {Number(h.balanceAfter || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </>
         )}
       </div>
     </div>

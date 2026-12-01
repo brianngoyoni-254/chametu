@@ -137,11 +137,17 @@ export function ChamaProvider({ children }) {
   }, [])
 
   // ---- Contributions ----
-  const recordContribution = useCallback(async (memberId, amount, method = 'cash') => {
+  // UPDATED: now accepts `reference` and `method` so the admin can log M-Pesa codes
+  const recordContribution = useCallback(async (memberId, amount, method = 'cash', reference = null) => {
     try {
       await api('/api/chama/contributions', {
         method: 'POST',
-        body: { member_id: memberId, amount, method },
+        body: { 
+          member_id: memberId, 
+          amount, 
+          method,
+          reference: reference || `${method.toUpperCase()}-${Date.now()}` 
+        },
       })
       await fetchData()
       return { ok: true }
@@ -193,7 +199,7 @@ export function ChamaProvider({ children }) {
     }
   }, [fetchData])
 
-  // NEW: Permanent Delete Function
+  // Permanent Delete Function
   const hardDeleteMember = useCallback(async (memberId) => {
     try {
       await api(`/api/chama/members/${memberId}/permanent`, { method: 'DELETE' })
@@ -215,7 +221,6 @@ export function ChamaProvider({ children }) {
   }, [fetchData])
 
   // ---- Invites ----
-  // Single API shape: { contact, role, name? } -> backend saves to member_invites
   const inviteMember = useCallback(async ({ name, email, contact, role }) => {
     try {
       const resolvedContact = (contact || email || '').trim()
@@ -296,8 +301,6 @@ export function ChamaProvider({ children }) {
   const permissions = useMemo(() => permissionsFor(currentMember, roles), [currentMember, roles])
   const can = useCallback((permKey) => Boolean(permissions[permKey]), [permissions])
 
-  // `updateChama` patches local chama state AND persists to backend via
-  // the settings endpoint, then refreshes to sync across all roles.
   const updateChama = useCallback(async (patch) => {
     try {
       await api('/api/settings/', { method: 'PUT', body: patch })
@@ -318,7 +321,7 @@ export function ChamaProvider({ children }) {
     refetchInvites,
     refreshChama,
     recordContribution, setContributionSchedule, setContributionOverride,
-    updateMember, removeMember, changeRole, hardDeleteMember, // Added here
+    updateMember, removeMember, changeRole, hardDeleteMember,
     inviteMember, cancelInvite,
     applyForLoan, updateLoanStatus, repayLoan,
     updateRole, addRole, deleteRole, setRoles,
