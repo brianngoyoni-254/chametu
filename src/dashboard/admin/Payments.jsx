@@ -1,65 +1,95 @@
+// src/dashboard/admin/Payments.jsx
 import { useEffect, useMemo, useState } from 'react'
-import { Search, Smartphone, CheckCircle2, AlertCircle, RefreshCw, Loader2 } from 'lucide-react'
+import {
+  Search, Smartphone, CheckCircle2, AlertCircle, RefreshCw, Loader2, ArrowRight
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { useChama } from '../../context/ChamaContext'
-import { useTrial } from '../../context/TrialContext'
-import { ledgerApi } from '../../lib/ledgerApi'
-
-const statusStyle = {
-  matched: 'bg-[#E9F5EF] text-forest',
-  unmatched: 'bg-[#FBF1E0] text-[#8A6417]',
-}
+import { api } from '../../lib/api'
 
 const fmt = (n) => 'KSh ' + Number(n).toLocaleString('en-KE')
 
 export default function Payments() {
-  const { members } = useChama()
-  const { markPaid } = useTrial()
+  const { members, recordContribution } = useChama()
 
-  const [payments, setPayments] = useState([])
+  const [submissions, setSubmissions] = useState([])
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
+  const [busyId, setBusyId] = useState(null)
 
   const refresh = async () => {
     setLoading(true)
     try {
-      const data = await ledgerApi.getPayments(query.trim() || undefined)
-      setPayments(data)
+      // Fetch support tickets that are payment confirmations
+      const data = await api('/api/support/')
+      const payments = data
+        .filter((t) => t.subject.includes('[CONTRIBUTION]') && t.status === 'open')
+        .map((t) => {
+          const desc = t.description || ''
+          const amountMatch = desc.match(/KSh ([\d,]+)/)
+          const codeMatch = desc.match(/\*\*M-Pesa Code:\*\* ([A-Z0-9]+)/)
+          const nameMatch = desc.match(/\*\*Sender Name:\*\* (.*)/)
+          
+          return {
+            id: t.id,
+            ticketId: t.id,
+            name: nameMatch ? nameMatch[1].trim() : 'Unknown',
+            code: codeMatch ? codeMatch[1] : '—',
+            amount: amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0,
+            time: t.createdAt,
+          }
+        })
+      setSubmissions(payments)
     } catch (err) {
-      toast.error(err.message)
+      toast.error(err.message || 'Failed to load pending payments')
     } finally {
       setLoading(false)
     }
   }
 
-  useEffect(() => { refresh() /* eslint-disable-line react-hooks/exhaustive-deps */ }, [])
+  useEffect(() => { refresh() }, [])
 
-  const filtered = useMemo(() => payments, [payments])
+  const filtered = useMemo(() => {
+    if (!query) return submissions
+    const q = query.toLowerCase()
+    return submissions.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q)
+    )
+  }, [submissions, query])
 
-  const todayTotal = payments.reduce((s, p) => s + Number(p.amount || 0), 0)
-  const matchedCount = payments.filter((p) => p.status === 'matched').length
-  const unmatchedCount = payments.filter((p) => p.status === 'unmatched').length
+  const totalPending = submissions.reduce((s, p) => s + Number(p.amount || 0), 0)
 
-  const handleMatch = async (paymentId, memberId) => {
+  const handleApprove = async (payment, memberId) => {
     if (!memberId) return
+    setBusyId(payment.id)
     try {
-      await ledgerApi.matchPayment(paymentId, memberId)
-      toast.success('Payment matched')
-      // ADDED: a match can be a plan payment — re-sync trial so the lock
-      // lifts instantly without a page reload.
-      try { markPaid() } catch {}
+      // 1. Record the contribution
+      const res = await recordContribution(memberId, payment.amount, 'mpesa', payment.code)
+      if (!res.ok) throw new Error(res.message)
+
+      // 2. Resolve the support ticket
+      await api(`/api/support/${payment.ticketId}/status`, {
+        method: 'PATCH',
+        body: { status: 'resolved' },
+      })
+
+      toast.success(`Payment of ${fmt(payment.amount)} confirmed!`)
       refresh()
     } catch (err) {
-      toast.error(err.message)
+      toast.error(err.message || 'Failed to approve payment.')
+    } finally {
+      setBusyId(null)
     }
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 max-w-[1180px] mx-auto">
       <div className="flex flex-wrap items-end justify-between gap-3.5">
         <div>
-          <h1 className="font-display text-xl font-bold text-navy">Payments Tracker</h1>
-          <p className="mt-1 text-sm text-ink-soft">Incoming M-Pesa payments, reconciled automatically</p>
+          <h1 className="font-display text-xl font-bold text-navy">Manual Payments</h1>
+          <p className="mt-1 text-sm text-ink-soft">
+            Verify M-Pesa codes submitted by members via Support Tickets.
+          </p>
         </div>
         <div className="flex gap-2">
           <button onClick={refresh} className="flex items-center gap-1.5 rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-navy hover:border-forest">
@@ -70,91 +100,82 @@ export default function Payments() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && refresh()}
-              placeholder="Search name, phone or reference…"
-              className="w-56 bg-transparent outline-none placeholder:text-ink-soft"
+              placeholder="Search name or code…"
+              className="w-48 bg-transparent outline-none placeholder:text-ink-soft"
             />
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3.5 sm:grid-cols-1">
+      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-2">
         <div className="rounded-xl border border-line bg-white p-4.5">
-          <div className="text-xs text-ink-soft">Total recorded</div>
-          <div className="mt-2.5 font-display font-mono text-xl font-bold text-navy">{fmt(todayTotal)}</div>
+          <div className="text-xs text-ink-soft">Pending Verification</div>
+          <div className="mt-2.5 font-display font-mono text-xl font-bold text-gold">{fmt(totalPending)}</div>
         </div>
         <div className="rounded-xl border border-line bg-white p-4.5">
-          <div className="flex items-center gap-1.5 text-xs text-ink-soft"><CheckCircle2 size={14} className="text-emerald" />Reconciled</div>
-          <div className="mt-2.5 font-display text-xl font-bold text-navy">{matchedCount}</div>
-        </div>
-        <div className="rounded-xl border border-line bg-white p-4.5">
-          <div className="flex items-center gap-1.5 text-xs text-ink-soft"><AlertCircle size={14} className="text-[#8A6417]" />Unmatched</div>
-          <div className="mt-2.5 font-display text-xl font-bold text-navy">{unmatchedCount}</div>
+          <div className="flex items-center gap-1.5 text-xs text-ink-soft"><AlertCircle size={14} className="text-gold" /> Total Codes Submitted</div>
+          <div className="mt-2.5 font-display text-xl font-bold text-navy">{submissions.length}</div>
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-line bg-white p-5">
+      <div className="rounded-xl border border-line bg-white p-5">
         {loading ? (
           <div className="py-12 text-center text-ink-soft">
             <Loader2 className="mx-auto animate-spin text-forest" size={22} />
           </div>
         ) : filtered.length === 0 ? (
           <div className="py-12 text-center">
-            <Smartphone size={26} className="mx-auto text-ink-soft/40" />
-            <p className="mt-2 text-sm text-ink-soft">No payments recorded yet.</p>
+            <CheckCircle2 size={32} className="mx-auto text-emerald/40 mb-3" />
+            <p className="text-navy font-semibold">All caught up</p>
+            <p className="mt-1 text-sm text-ink-soft">No pending M-Pesa codes to verify.</p>
           </div>
         ) : (
-          <table className="w-full min-w-150 text-sm">
-            <thead>
-              <tr className="border-b border-line text-left text-xs text-ink-soft">
-                <th className="py-2">Time</th>
-                <th className="py-2">M-Pesa sender</th>
-                <th className="py-2">Phone</th>
-                <th className="py-2">Amount</th>
-                <th className="py-2">Reference</th>
-                <th className="py-2">Status / Matched to</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((p) => (
-                <tr key={p.id} className="border-b border-line last:border-none">
-                  <td className="py-2.5 text-ink-soft">
-                    {p.time ? new Date(p.time).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—'}
-                  </td>
-                  <td className="py-2.5">
-                    <span className="flex items-center gap-1.5">
-                      <Smartphone size={13} className="text-ink-soft" />
-                      {p.name || '—'}
-                    </span>
-                  </td>
-                  <td className="py-2.5 font-mono text-ink-soft">{p.phone || '—'}</td>
-                  <td className="py-2.5 font-mono">{fmt(p.amount)}</td>
-                  <td className="py-2.5 font-mono text-ink-soft">{p.ref || '—'}</td>
-                  <td className="py-2.5">
-                    {p.status === 'matched' ? (
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle.matched}`}>
-                        ✓ {p.matchedTo}
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[700px] text-sm">
+              <thead>
+                <tr className="border-b border-line text-left text-xs text-ink-soft">
+                  <th className="py-3 px-2">Time</th>
+                  <th className="py-3 px-2">Sender Name</th>
+                  <th className="py-3 px-2">Amount</th>
+                  <th className="py-3 px-2">M-Pesa Code</th>
+                  <th className="py-3 px-2">Match to Member</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((p) => (
+                  <tr key={p.id} className="border-b border-line last:border-none hover:bg-paper/50">
+                    <td className="py-3 px-2 text-ink-soft whitespace-nowrap">
+                      {p.time ? new Date(p.time).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—'}
+                    </td>
+                    <td className="py-3 px-2">
+                      <span className="flex items-center gap-1.5 font-medium text-navy">
+                        <Smartphone size={13} className="text-ink-soft" />
+                        {p.name}
                       </span>
-                    ) : (
+                    </td>
+                    <td className="py-3 px-2 font-mono font-semibold text-forest">{fmt(p.amount)}</td>
+                    <td className="py-3 px-2 font-mono tracking-wider text-navy bg-paper/50 rounded">{p.code}</td>
+                    <td className="py-3 px-2">
                       <div className="flex items-center gap-2">
-                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusStyle.unmatched}`}>Unmatched</span>
                         <select
                           defaultValue=""
-                          onChange={(e) => handleMatch(p.id, e.target.value)}
-                          className="rounded-md border border-line bg-paper px-2 py-1 text-xs text-ink"
+                          onChange={(e) => handleApprove(p, e.target.value)}
+                          disabled={busyId === p.id}
+                          className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-navy outline-none focus:border-forest disabled:opacity-50"
                         >
-                          <option value="" disabled>Match to…</option>
+                          <option value="" disabled>Select member…</option>
                           {members.map((m) => (
                             <option key={m.id} value={m.id}>{m.name}</option>
                           ))}
                         </select>
+                        {busyId === p.id && <Loader2 size={14} className="animate-spin text-forest" />}
                       </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>
