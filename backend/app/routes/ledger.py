@@ -10,7 +10,7 @@ from app.models.chama import Member
 from app.models.finance import WelfareClaim
 from app.services import ledger_service as ls
 from app.logging_utils import log_writes
-from app.utils.decorators import require_permission # <-- NEW IMPORT
+from app.utils.decorators import require_permission
 
 ledger_bp = Blueprint('ledger', __name__)
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ def savings_list():
 
 @ledger_bp.route('/savings', methods=['POST'])
 @jwt_required()
-@require_permission('recordPayments') # NEW: Dynamic permission
+@require_permission('recordPayments')
 @log_writes(logger, 'savings.record')
 def savings_add():
     data = request.get_json() or {}
@@ -64,7 +64,7 @@ def payments_list():
 
 @ledger_bp.route('/payments', methods=['POST'])
 @jwt_required()
-@require_permission('recordPayments') # NEW: Dynamic permission
+@require_permission('recordPayments')
 @log_writes(logger, 'payment.ingest')
 def payments_add():
     data = request.get_json() or {}
@@ -86,7 +86,7 @@ def payments_add():
 
 @ledger_bp.route('/payments/<payment_id>/match', methods=['POST'])
 @jwt_required()
-@require_permission('recordPayments') # NEW: Dynamic permission
+@require_permission('recordPayments')
 @log_writes(logger, 'payment.match')
 def payments_match(payment_id):
     data = request.get_json() or {}
@@ -112,7 +112,7 @@ def transactions_list():
 
 @ledger_bp.route('/transactions', methods=['POST'])
 @jwt_required()
-@require_permission('recordPayments') # NEW: Dynamic permission
+@require_permission('recordPayments')
 @log_writes(logger, 'transaction.create')
 def transactions_add():
     data = request.get_json() or {}
@@ -123,6 +123,7 @@ def transactions_add():
             data.get('description', ''),
             float(data.get('amount', 0)),
             get_jwt_identity(),
+            member_id=data.get('member_id'),   # NEW: pass through member_id
         )
     except ValueError as e:
         return jsonify({'message': str(e)}), 400
@@ -140,7 +141,7 @@ def welfare_list():
 
 @ledger_bp.route('/welfare/<claim_id>/review', methods=['PATCH'])
 @jwt_required()
-@require_permission('manageMembers') # NEW: Only those who can manage members can approve funds (adjust if needed)
+@require_permission('manageMembers')
 @log_writes(logger, 'welfare.review')
 def welfare_review(claim_id):
     data = request.get_json() or {}

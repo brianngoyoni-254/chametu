@@ -73,18 +73,6 @@ def savings_history(chama_id, member_id=None, limit=100):
 
 
 def savings_summary(chama_id):
-    """
-    All figures derive from real rows — nothing is seeded or faked.
-
-    - memberSavings: sum of all Member.savings in this chama
-    - totalDeposits: sum of 'deposit' rows in savings_ledger
-    - totalWithdrawals: sum of 'withdrawal' rows in savings_ledger
-    - totalSavings: same as memberSavings (reserve is now a separate
-      concept that would need its own table; we're not inventing it)
-    - monthlyProfitTarget: from ChamaSettings (0 = not configured)
-    - monthNet: this calendar month's (deposits - withdrawals) for the chama
-    - progressPct: monthNet / monthlyProfitTarget  (0 if no target)
-    """
     from app.models.chama import ChamaSettings
 
     member_savings = db.session.query(
@@ -105,7 +93,6 @@ def savings_summary(chama_id):
         SavingsLedger.kind == 'withdrawal',
     ).scalar() or 0
 
-    # Current calendar month net movement
     now = datetime.utcnow()
     month_start = datetime(now.year, now.month, 1)
     month_deposits = db.session.query(
@@ -227,6 +214,13 @@ def list_transactions(chama_id, limit=200):
         .order_by(Transaction.created_at.desc())
         .limit(limit).all()
     )
+
+    # Fetch all members for the chama so we can join their names
+    member_names = {
+        m.id: (m.user.name if m.user else '')
+        for m in Member.query.filter_by(chama_id=chama_id).all()
+    }
+
     return [
         {
             'id': r.id,
@@ -234,33 +228,44 @@ def list_transactions(chama_id, limit=200):
             'type': r.type,
             'status': r.status,
             'reference': r.reference,
+            'memberId': r.member_id,
+            'memberName': member_names.get(r.member_id, '—'),
             'createdAt': r.created_at.isoformat(),
         }
         for r in rows
     ]
 
 
-def add_manual_transaction(chama_id, kind, description, amount, actor_user_id):
+def add_manual_transaction(chama_id, kind, description, amount, actor_user_id, member_id=None):
     if kind not in ('credit', 'debit'):
         raise ValueError("kind must be 'credit' or 'debit'")
     if amount <= 0:
         raise ValueError('amount must be > 0')
 
+    # Validate the member belongs to this chama if provided
+    if member_id:
+        member = Member.query.filter_by(id=member_id, chama_id=chama_id).first()
+        if not member:
+            raise ValueError('Member not found in this chama')
+
     row = Transaction(
         chama_id=chama_id,
-        member_id=None,
+        member_id=member_id,
         amount=amount,
         type=kind,
         status='completed',
         reference=description[:100] if description else '',
     )
     db.session.add(row)
-    _audit(chama_id, actor_user_id, f'transaction.{kind}', description, {'amount': amount})
+    _audit(chama_id, actor_user_id, f'transaction.{kind}', description, {
+        'amount': amount,
+        'member_id': member_id,
+    })
     db.session.commit()
 
     logger.info(
-        'manual transaction: chama=%s kind=%s amount=%s desc=%r',
-        chama_id, kind, amount, description,
+        'manual transaction: chama=%s kind=%s amount=%s member=%s desc=%r',
+        chama_id, kind, amount, member_id, description,
     )
     return row
 

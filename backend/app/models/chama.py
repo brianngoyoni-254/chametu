@@ -26,6 +26,13 @@ class Chama(db.Model):
     due_weekday = db.Column(db.Integer, default=1) # 0=Mon..6=Sun, for weekly
     late_fee = db.Column(db.Float, default=100.0)
 
+    # ---------- Payout / Merry-Go-Round Settings ----------
+    payout_amount = db.Column(db.Float, default=0.0)
+    payout_frequency = db.Column(db.String(20), default='monthly')
+    payout_method = db.Column(db.String(20), default='paybill') # send_money|paybill|till
+    payout_number = db.Column(db.String(20), default='')
+    payout_account_ref = db.Column(db.String(50), default='')
+
     # ---------- Loan rules ----------
     max_loan_multiple = db.Column(db.Float, default=3.0)
     interest_rate = db.Column(db.Float, default=10.0)
@@ -39,11 +46,6 @@ class Chama(db.Model):
 
 
 class Role(db.Model):
-    """
-    Dynamic roles for each chama. Permissions are stored as JSON.
-    System roles (Chairman, Treasurer, etc.) are seeded automatically
-    and cannot be deleted.
-    """
     __tablename__ = 'roles'
 
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -52,8 +54,6 @@ class Role(db.Model):
     description = db.Column(db.String(255), default='')
     icon = db.Column(db.String(50), default='UserCog')
     system = db.Column(db.Boolean, default=False)
-
-    # Stores the exact structure frontend expects: {"manageMembers": true, "approveLoans": false, ...}
     perms = db.Column(db.JSON, nullable=False, default=dict)
 
     __table_args__ = (
@@ -72,8 +72,6 @@ class Member(db.Model):
     status = db.Column(db.String(20), default='active')
     savings = db.Column(db.Float, default=0.0)
     phone = db.Column(db.String(20), nullable=True)
-
-    # NULL → use Chama.monthly_contribution. Non-null → per-member override.
     contribution_override = db.Column(db.Float, nullable=True)
 
     __table_args__ = (
@@ -99,11 +97,6 @@ class ChamaSettings(db.Model):
     profit_target_basis = db.Column(db.String(20), nullable=False, default='savings')
     profit_target_period = db.Column(db.String(20), nullable=False, default='month')
 
-    # ---------- M-Pesa contribution method (NEW) ----------
-    # Where members send their contribution payments.
-    #   'send_money' → personal phone number
-    #   'paybill'    → paybill number + account ref
-    #   'till'       → buy goods / till number
     contribution_method = db.Column(db.String(20), nullable=False, default='paybill')
     contribution_number = db.Column(db.String(20), nullable=False, default='')
     contribution_account_ref = db.Column(db.String(50), nullable=False, default='')

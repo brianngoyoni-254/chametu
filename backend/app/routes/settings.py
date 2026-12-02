@@ -70,11 +70,13 @@ def update_settings():
     if not settings:
         settings = ChamaSettings(chama_id=cid)
 
+    # ---------- Chama Details ----------
     if 'name' in data and data['name']:
         chama.name = data['name']
     if 'location' in data:
         chama.type = data['location']
 
+    # ---------- Contribution Rules ----------
     if 'amount' in data or 'monthlyContribution' in data:
         try:
             val = data.get('amount') or data.get('monthlyContribution')
@@ -84,6 +86,7 @@ def update_settings():
     if 'dueDay' in data or 'due_day' in data:
         chama.due_day = int(data.get('dueDay') or data.get('due_day') or 30)
 
+    # ---------- Loan Rules ----------
     if 'maxMultiple' in data:
         chama.max_loan_multiple = float(data['maxMultiple'])
     if 'interest' in data:
@@ -95,6 +98,7 @@ def update_settings():
     if 'repayment' in data:
         chama.repayment_frequency = data['repayment']
 
+    # ---------- Platform Settings ----------
     if 'platformName' in data:
         settings.platform_name = data['platformName']
     if 'supportEmail' in data:
@@ -110,6 +114,7 @@ def update_settings():
     if 'accountRef' in data:
         settings.account_ref = data['accountRef']
 
+    # ---------- Target profit ----------
     if 'monthlyProfitTarget' in data:
         try:
             value = float(data['monthlyProfitTarget'] or 0)
@@ -129,6 +134,7 @@ def update_settings():
             return jsonify({'message': 'Invalid profit target period'}), 400
         settings.profit_target_period = data['profitTargetPeriod']
 
+    # ---------- M-Pesa Contribution Method ----------
     if 'contribution_method' in data:
         if data['contribution_method'] not in ('send_money', 'paybill', 'till'):
             return jsonify({'message': 'Invalid contribution method'}), 400
@@ -137,6 +143,25 @@ def update_settings():
         settings.contribution_number = (data['contribution_number'] or '').strip()
     if 'contribution_account_ref' in data:
         settings.contribution_account_ref = (data['contribution_account_ref'] or '').strip()
+
+    # ============ NEW: Payout Rotation Settings ============
+    if 'payout_amount' in data:
+        try:
+            chama.payout_amount = float(data['payout_amount'])
+        except (TypeError, ValueError):
+            return jsonify({'message': 'Invalid payout amount'}), 400
+    if 'payout_frequency' in data:
+        if data['payout_frequency'] not in ('weekly', 'monthly', 'quarterly'):
+            return jsonify({'message': 'Invalid payout frequency'}), 400
+        chama.payout_frequency = data['payout_frequency']
+    if 'payout_method' in data:
+        if data['payout_method'] not in ('send_money', 'paybill', 'till'):
+            return jsonify({'message': 'Invalid payout method'}), 400
+        chama.payout_method = data['payout_method']
+    if 'payout_number' in data:
+        chama.payout_number = (data['payout_number'] or '').strip()
+    if 'payout_account_ref' in data:
+        chama.payout_account_ref = (data['payout_account_ref'] or '').strip()
 
     db.session.add(settings)
     db.session.commit()
@@ -161,7 +186,6 @@ def get_public_stats():
         settings = PlatformSettings.query.first()
         overrides = settings.public_stats if settings else None
 
-        # If Superadmin has set manual overrides, use those
         if overrides and overrides.get('chamas') is not None:
             return jsonify({
                 'chamas': overrides.get('chamas', 0),
@@ -170,7 +194,6 @@ def get_public_stats():
                 'uptime': overrides.get('uptime', '99.98%')
             }), 200
 
-        # Fallback: Automatically calculate from the database
         chamas_count = Chama.query.count()
         members_count = Member.query.filter_by(status='active').count()
         total_savings = db.session.query(func.sum(Member.savings)).scalar() or 0.0
@@ -208,7 +231,6 @@ def update_public_stats():
         settings = PlatformSettings()
         db.session.add(settings)
 
-    # Store the overrides as JSON
     settings.public_stats = {
         'chamas': data.get('chamas', 0),
         'members': data.get('members', 0),

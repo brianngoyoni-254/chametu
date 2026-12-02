@@ -27,7 +27,6 @@ export function ChamaProvider({ children }) {
   const [roles, setRoles] = useState([])
   const [isLoadingMembers, setIsLoadingMembers] = useState(true)
 
-  // Reset everything when the user logs out.
   useEffect(() => {
     if (user) return
     setChama(null)
@@ -40,10 +39,6 @@ export function ChamaProvider({ children }) {
     setIsLoadingMembers(false)
   }, [user])
 
-  /**
-   * The single source of truth. Every mutation calls this so the UI
-   * always reflects what the backend says — no localStorage shadow copy.
-   */
   const fetchData = useCallback(async () => {
     const token = localStorage.getItem('auth_token')
     if (!token || !user) {
@@ -67,7 +62,6 @@ export function ChamaProvider({ children }) {
           api('/api/chama/roles').catch(() => []),
         ])
 
-      // Chama now comes from the backend, not localStorage.
       if (meRes?.chama) setChama(meRes.chama)
       setMembers(membersRes || [])
       setLoans(loansRes || [])
@@ -84,7 +78,6 @@ export function ChamaProvider({ children }) {
 
   useEffect(() => { fetchData() }, [fetchData])
 
-  // Explicit refreshers so pages can pull fresh data after a mutation.
   const refetchInvites = useCallback(async () => {
     try {
       const data = await api('/api/chama/invites')
@@ -137,7 +130,6 @@ export function ChamaProvider({ children }) {
   }, [])
 
   // ---- Contributions ----
-  // UPDATED: now accepts `reference` and `method` so the admin can log M-Pesa codes
   const recordContribution = useCallback(async (memberId, amount, method = 'cash', reference = null) => {
     try {
       await api('/api/chama/contributions', {
@@ -199,7 +191,6 @@ export function ChamaProvider({ children }) {
     }
   }, [fetchData])
 
-  // Permanent Delete Function
   const hardDeleteMember = useCallback(async (memberId) => {
     try {
       await api(`/api/chama/members/${memberId}/permanent`, { method: 'DELETE' })
@@ -305,12 +296,13 @@ export function ChamaProvider({ children }) {
     try {
       await api('/api/settings/', { method: 'PUT', body: patch })
       setChama((prev) => (prev ? { ...prev, ...patch } : prev))
-      await refreshChama()
+      // FIXED: fetchData() reloads everything, including sharedData, so payout settings update immediately
+      await fetchData()
       return { ok: true }
     } catch (err) {
       return { ok: false, message: err.message }
     }
-  }, [refreshChama])
+  }, [fetchData])
 
   const value = useMemo(() => ({
     chama, members, loans, roles, currentMember, sharedData,

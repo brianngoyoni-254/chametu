@@ -12,7 +12,7 @@ from app.models.finance import (
     WelfareClaim, Meeting, Proposal, MemberVote, Asset, Payout, PayoutOrder,
 )
 from app.models.invite import Invite
-from app.models.contribution import MemberInvite
+from app.models.contribution import MemberInvite, Contribution
 from app.models.settings import PlatformSettings
 from app.services import member_service, contribution_service, notification_service as notif_svc
 from app.services.intasend import send_stk_push
@@ -31,6 +31,20 @@ def _role():
     return get_jwt().get('role')
 
 
+def _cycle_label(dt, frequency):
+    """Turn a datetime into a human-readable cycle label like 'Monthly · Dec 2026'."""
+    if not dt:
+        return '—'
+    freq = (frequency or 'monthly').lower()
+    if freq == 'weekly':
+        iso = dt.isocalendar()
+        return f"Weekly · W{iso.week:02d} {iso.year}"
+    if freq == 'quarterly':
+        q = (dt.month - 1) // 3 + 1
+        return f"Quarterly · Q{q} {dt.year}"
+    return f"Monthly · {dt.strftime('%b %Y')}"
+
+
 # ============================ ROLES & PERMISSIONS ============================
 
 @chama_bp.route('/roles', methods=['GET'])
@@ -39,7 +53,6 @@ def list_roles():
     cid = _cid()
     roles = Role.query.filter_by(chama_id=cid).all()
 
-    # Auto-seed default roles if the chama has none
     if not roles:
         empty_perms = {
             'manageMembers': False, 'manageContrib': False, 'recordPayments': False,
@@ -115,7 +128,6 @@ def update_role(role_id):
 
     data = request.get_json() or {}
 
-    # System roles cannot have their name changed, but permissions can be updated
     if 'name' in data and not role.system:
         role.name = data['name']
     if 'description' in data:
@@ -187,6 +199,18 @@ def update_settings():
     if 'late_fee' in data:
         chama.late_fee = float(data['late_fee'])
 
+    # NEW: Payout settings
+    if 'payout_amount' in data:
+        chama.payout_amount = float(data['payout_amount'])
+    if 'payout_frequency' in data:
+        chama.payout_frequency = data['payout_frequency']
+    if 'payout_method' in data:
+        chama.payout_method = data['payout_method']
+    if 'payout_number' in data:
+        chama.payout_number = data['payout_number']
+    if 'payout_account_ref' in data:
+        chama.payout_account_ref = data['payout_account_ref']
+
     db.session.commit()
     return jsonify({'message': 'Settings updated'}), 200
 
@@ -206,7 +230,6 @@ def update_member(member_id):
     cid = _cid()
     data = request.get_json() or {}
 
-    # Capture "before" state so we can notify the member about what changed
     before = Member.query.filter_by(id=member_id, chama_id=cid).first()
     if not before:
         return jsonify({'message': 'Member not found'}), 404
@@ -219,7 +242,6 @@ def update_member(member_id):
     except ValueError as e:
         return jsonify({'message': str(e)}), 400
 
-    # Build a notification summarizing what changed
     changes = []
     if 'role' in data and data['role'] != old_role:
         changes.append(f'role changed to {data["role"]}')
@@ -266,7 +288,6 @@ def delete_member(member_id):
     return jsonify({'message': 'Member deactivated'}), 200
 
 
-# NEW: Permanent Delete Route
 @chama_bp.route('/members/<member_id>/permanent', methods=['DELETE'])
 @jwt_required()
 @require_permission('manageMembers')
@@ -289,7 +310,6 @@ def change_member_role(member_id):
     cid = _cid()
     data = request.get_json() or {}
 
-    # Capture old role for the notification
     before = Member.query.filter_by(id=member_id, chama_id=cid).first()
     old_role = before.role if before else None
     target_user_id = before.user_id if before else None
@@ -331,7 +351,6 @@ def set_member_override(member_id):
     except ValueError as e:
         return jsonify({'message': str(e)}), 400
 
-    # Notify the member about the new contribution
     override = member.contribution_override
     if override is None:
         body = 'Your custom contribution was cleared — you now pay the chama default.'
@@ -397,19 +416,11 @@ def cancel_invite(invite_id):
     return jsonify({'message': 'Invite cancelled'}), 200
 
 
-# ---- Bulk clear invites --------------------------------------------
 @chama_bp.route('/invites', methods=['DELETE'])
 @jwt_required()
 @require_permission('manageMembers')
 @log_writes(logger, 'member.invites_clear')
 def clear_invites():
-    """Bulk-delete invites.
-
-    Body options:
-      { "ids": ["id1", "id2", ...] }   -> delete these specific invites
-      { "all": true }                  -> delete all invites for this chama
-      { "all": true, "statuses": [...] } -> delete only those statuses
-    """
     cid = _cid()
     data = request.get_json(silent=True) or {}
 
@@ -442,7 +453,6 @@ def clear_invites():
     db.session.commit()
     logger.info('invites cleared: chama=%s count=%s', cid, len(tokens))
     return jsonify({'deleted': len(tokens)}), 200
-# -------------------------------------------------------------------------
 
 
 # ============================ CONTRIBUTIONS ============================
@@ -472,7 +482,6 @@ def record_contribution():
     except ValueError as e:
         return jsonify({'message': str(e)}), 400
 
-    # Notify the member that their contribution was recorded
     try:
         member = Member.query.get(data.get('member_id'))
         if member and member.user_id:
@@ -527,6 +536,9 @@ def member_contribution_history(member_id):
 @jwt_required()
 def get_shared_data():
     cid = _cid()
+    uid = get_jwt_identity()
+    
+    # Welfare
     w = WelfareClaim.query.filter_by(chama_id=cid).order_by(WelfareClaim.submitted_at.desc()).all()
     welfare = [{
         'id': x.id,
@@ -536,10 +548,12 @@ def get_shared_data():
         'reviewedAt': x.reviewed_at.isoformat() if x.reviewed_at else None,
     } for x in w]
 
+    # Meetings
     m = Meeting.query.filter_by(chama_id=cid).order_by(Meeting.date.desc()).all()
     meetings = [{'id': x.id, 'title': x.title, 'date': x.date, 'time': x.time,
                  'agenda': x.agenda, 'location': x.location, 'locked': x.locked} for x in m]
 
+    # Proposals
     p = Proposal.query.filter_by(chama_id=cid).all()
     proposals = []
     for x in p:
@@ -552,10 +566,12 @@ def get_shared_data():
             'votes': {v.member_id: v.choice for v in votes},
         })
 
+    # Assets
     a = Asset.query.filter_by(chama_id=cid).all()
     assets = [{'id': x.id, 'name': x.name, 'type': x.type, 'price': x.price,
                'value': x.value, 'ownership': x.ownership, 'acquired': x.acquired} for x in a]
 
+    # Payout Rotation
     po = PayoutOrder.query.filter_by(chama_id=cid).order_by(PayoutOrder.position.asc()).all()
     ph = Payout.query.filter_by(chama_id=cid).order_by(Payout.created_at.desc()).all()
 
@@ -567,11 +583,43 @@ def get_shared_data():
                 'ts': x.created_at.timestamp() * 1000} for x in ph if x.member]
 
     chama = Chama.query.get(cid)
+    
+    # Paid members for this cycle
+    paid_members = [p.member_id for p in ph]
+
+    # NEW: My personal payout contributions (only if user is a member)
+    my_payout_contributions = []
+    if uid:
+        me = Member.query.filter_by(user_id=uid, chama_id=cid).first()
+        if me:
+            my_rows = Contribution.query.filter_by(
+                chama_id=cid,
+                member_id=me.id,
+                method='payout-cycle'
+            ).order_by(Contribution.paid_at.desc()).all()
+
+            my_payout_contributions = [{
+                'id': r.id,
+                'createdAt': r.paid_at.isoformat() if r.paid_at else None,
+                'cycleLabel': _cycle_label(r.paid_at, chama.payout_frequency),
+                'amount': r.amount,
+            } for r in my_rows]
+    
     payout_data = {
         'order': order,
         'cursor': len(history) % len(order) if order else 0,
-        'contributionPerMember': chama.monthly_contribution,
+        'contributionPerMember': chama.payout_amount or chama.monthly_contribution,
         'history': history,
+        'settings': {
+            'configured': bool(chama.payout_number),
+            'amount': chama.payout_amount,
+            'frequency': chama.payout_frequency,
+            'method': chama.payout_method,
+            'number': chama.payout_number,
+            'accountRef': chama.payout_account_ref,
+        },
+        'paidMembers': paid_members,
+        'myContributions': my_payout_contributions,   # NEW
     }
 
     return jsonify({
@@ -649,7 +697,6 @@ def add_proposal():
     return jsonify({'message': 'Proposal created'}), 201
 
 
-# ---- Cast vote on a proposal -------------------------------------------
 @chama_bp.route('/proposals/<proposal_id>/vote', methods=['POST'])
 @jwt_required()
 @require_permission('raiseIssue')
@@ -687,7 +734,6 @@ def vote_on_proposal(proposal_id):
     logger.info('vote cast: proposal=%s member=%s choice=%s',
                 proposal_id, member.id, choice)
     return jsonify({'message': 'Vote recorded', 'choice': choice}), 201
-# -------------------------------------------------------------------------
 
 
 @chama_bp.route('/welfare/claim', methods=['POST'])
@@ -705,7 +751,6 @@ def add_welfare_claim():
     db.session.add(w)
     db.session.commit()
 
-    # Notify all admins of the new claim
     try:
         notif_svc.notify_chama_admins(
             chama_id=_cid(),
@@ -740,7 +785,6 @@ def review_welfare(id):
     member = Member.query.get(w.member_id)
     db.session.commit()
 
-    # Notify the member of the review outcome
     if member and member.user_id:
         meta = {
             'paid':     ('success', 'Welfare claim approved',
@@ -782,7 +826,6 @@ def record_payout():
     db.session.add(p)
     db.session.commit()
 
-    # Notify the receiving member
     try:
         notif_svc.notify_member(
             chama_id=_cid(),
@@ -799,13 +842,10 @@ def record_payout():
     return jsonify({'message': 'Payout recorded'}), 201
 
 
-# ============================ BILLING ============================
 @chama_bp.route('/billing/upgrade', methods=['POST'])
 @jwt_required()
 @log_writes(logger, 'chama.billing_upgrade')
 def upgrade_subscription():
-    """Kept for backward compatibility. Delegates to the tracked IntaSend flow
-    (see app/routes/billing.py). The tier only changes once payment is confirmed."""
     if _role() != 'Chairman':
         return jsonify({'message': 'Only the Chairman can upgrade the plan'}), 403
 

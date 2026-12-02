@@ -26,8 +26,6 @@ def _is_admin():
 @support_bp.route('/', methods=['GET'])
 @jwt_required()
 def list_all_tickets():
-    """Admin sees every ticket from the chama."""
-    # Added viewer_user_id to calculate unread count
     tickets = support_service.list_chama_tickets(_cid(), viewer_user_id=_uid())
     return jsonify(tickets), 200
 
@@ -52,16 +50,18 @@ def create_ticket():
 
     # ---------- NOTIFICATION LOGIC ----------
     try:
-        is_contribution_notice = 'Contribution Payment from' in (ticket.get('subject') or '')
+        subject = ticket.get('subject') or ''
+        is_contribution_notice = 'Contribution Payment from' in subject
+        is_payout_notice = '[PAYOUT CONTRIBUTION]' in subject
         
-        title = 'Payment Confirmation' if is_contribution_notice else 'New support ticket'
+        title = 'Payment Confirmation' if (is_contribution_notice or is_payout_notice) else 'New support ticket'
         body = (
             f"{ticket.get('requester') or 'A member'} has submitted a payment confirmation and needs review."
-            if is_contribution_notice
+            if (is_contribution_notice or is_payout_notice)
             else f"{ticket.get('requester') or 'A member'} raised a ticket: {ticket.get('subject')}"
         )
-        notif_type = 'success' if is_contribution_notice else 'warning'
-        event = 'payments' if is_contribution_notice else 'system'
+        notif_type = 'success' if (is_contribution_notice or is_payout_notice) else 'warning'
+        event = 'payments' if (is_contribution_notice or is_payout_notice) else 'system'
         
         notif_svc.notify_chama_admins(
             chama_id=_cid(),
@@ -72,7 +72,7 @@ def create_ticket():
             link='/dashboard/support',
         )
         
-        if not is_contribution_notice:
+        if not (is_contribution_notice or is_payout_notice):
             notif_svc.notify_member(
                 chama_id=_cid(),
                 user_id=_uid(),
@@ -169,16 +169,18 @@ def create_my_ticket():
         return jsonify({'message': str(e)}), 400
 
     try:
-        is_contribution_notice = 'Contribution Payment from' in (ticket.get('subject') or '')
+        subject = ticket.get('subject') or ''
+        is_contribution_notice = 'Contribution Payment from' in subject
+        is_payout_notice = '[PAYOUT CONTRIBUTION]' in subject
         
-        title = 'Payment Confirmation' if is_contribution_notice else 'New support ticket'
+        title = 'Payment Confirmation' if (is_contribution_notice or is_payout_notice) else 'New support ticket'
         body = (
             f"{ticket.get('requester') or 'A member'} has submitted a payment confirmation and needs review."
-            if is_contribution_notice
+            if (is_contribution_notice or is_payout_notice)
             else f"{ticket.get('requester') or 'A member'} raised a ticket: {ticket.get('subject')}"
         )
-        notif_type = 'success' if is_contribution_notice else 'warning'
-        event = 'payments' if is_contribution_notice else 'system'
+        notif_type = 'success' if (is_contribution_notice or is_payout_notice) else 'warning'
+        event = 'payments' if (is_contribution_notice or is_payout_notice) else 'system'
         
         notif_svc.notify_chama_admins(
             chama_id=_cid(),
