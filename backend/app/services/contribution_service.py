@@ -40,20 +40,17 @@ def _is_past_due(chama, now=None):
     freq = chama.contribution_frequency or 'monthly'
 
     if freq == 'weekly':
-        # Weekly period starts on Monday (0). Past due if we're past the due weekday.
-        target_weekday = int(chama.due_weekday or 1)  # default Tue
+        target_weekday = int(chama.due_weekday or 1)
         return now.weekday() > target_weekday
 
     if freq == 'quarterly':
         due_day = int(chama.due_day or 30)
         q_start_month = ((now.month - 1) // 3) * 3 + 1
         months_into_quarter = now.month - q_start_month
-        # Overdue after the last month of the quarter is past due_day
         if months_into_quarter < 2:
             return False
         return now.day > due_day
 
-    # monthly
     due_day = int(chama.due_day or 30)
     return now.day > due_day
 
@@ -86,9 +83,17 @@ def list_for_month(chama_id, period=None):
 
     payments = Contribution.query.filter_by(chama_id=chama_id, period=period).all()
     by_member = {}
+    # Track the "paid by" name for each member — prefer the recorded_by_user_id's name
+    paid_by_map = {}
     for p in payments:
         by_member.setdefault(p.member_id, 0.0)
         by_member[p.member_id] += float(p.amount)
+
+        # If a recorded_by_user_id is set, that's the actual payer
+        if p.recorded_by_user_id and p.member_id not in paid_by_map:
+            payer = User.query.get(p.recorded_by_user_id)
+            if payer:
+                paid_by_map[p.member_id] = payer.name
 
     overdue = _is_past_due(chama)
 
@@ -106,6 +111,11 @@ def list_for_month(chama_id, period=None):
         else:
             status = 'pending'
 
+        # "Paid by" — either the admin who recorded it, or the member themselves
+        paid_by = None
+        if paid > 0:
+            paid_by = paid_by_map.get(m.id) or u.name
+
         rows.append({
             'memberId': m.id,
             'name': u.name,
@@ -116,6 +126,7 @@ def list_for_month(chama_id, period=None):
             'balance': max(0.0, expected - paid),
             'status': status,
             'override': m.contribution_override,
+            'paidBy': paid_by,   # NEW
         })
 
     total_collected = sum(r['paid'] for r in rows)

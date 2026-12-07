@@ -1,19 +1,47 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { NavLink, useNavigate, Link } from "react-router-dom";
 import {
   LayoutDashboard, Mail, Users, Star, Gift, Layers, Wallet, Receipt,
   Percent, PiggyBank, ArrowLeftRight, Heart, TrendingUp, Building2,
   RefreshCw, CalendarDays, Vote, ShieldCheck, FileText, BarChart3,
   X, LogOut, Pencil, LifeBuoy, Settings as SettingsIcon,
-  ArrowRightLeft, // Added for the switch
+  ArrowRightLeft,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTier } from "../context/TierContext";
 import { useChama } from "../context/ChamaContext";
 import { useAuth } from "../context/AuthContext";
+import { useNotifications } from "../lib/notifications";
 import { ROUTE_PERMISSIONS, ROUTE_TIERS, tierAtLeast } from "../lib/permissions";
 import logo from "../assets/logos.png";
 import ProfileModal from "./ProfileModal";
+
+// ============================================================
+// Routes that are ALWAYS visible regardless of tier.
+// Payout Rotation is now available on Starter, Growth, Business, and Gold.
+// ============================================================
+const TIER_FREE_ROUTES = new Set([
+  '/dashboard',
+  '/dashboard/invite',
+  '/dashboard/chama',
+  '/dashboard/support',
+  '/dashboard/settings',
+  '/dashboard/payments',
+  '/dashboard/transactions',
+  '/dashboard/contributions',
+  '/dashboard/savings',
+  '/dashboard/loans',
+  '/dashboard/welfare',
+  '/dashboard/payouts',       // ← Payout Rotation, now open to everyone
+  '/dashboard/meetings',
+  '/dashboard/voting',
+  '/dashboard/members',
+  '/dashboard/roles',
+  '/dashboard/statements',
+  '/dashboard/reports',
+  '/dashboard/portfolio',
+  '/dashboard/assets',
+]);
 
 const SECTIONS = [
   {
@@ -95,13 +123,46 @@ export default function Sidebar({ open, onClose }) {
   const navigate = useNavigate();
   const [profileOpen, setProfileOpen] = useState(false);
 
+  const { items } = useNotifications();
+
+  // Build a map: route path → number of unread notifications
+  const unreadByRoute = useMemo(() => {
+    const map = {};
+    items.forEach((n) => {
+      if (!n.read && n.link) {
+        const route = n.link.split('?')[0];
+        map[route] = (map[route] || 0) + 1;
+      }
+    });
+    return map;
+  }, [items]);
+
+  // Aggregate per section
+  const sectionUnread = useMemo(() => {
+    const totals = {};
+    SECTIONS.forEach((section) => {
+      const sum = section.items.reduce(
+        (acc, item) => acc + (unreadByRoute[item.to.split('?')[0]] || 0),
+        0
+      );
+      if (sum > 0) totals[section.label] = sum;
+    });
+    return totals;
+  }, [unreadByRoute]);
+
   const visibleSections = SECTIONS.map((section) => ({
     ...section,
     items: section.items.filter((item) => {
+      // 1. Permission check (role-based)
       const perm = ROUTE_PERMISSIONS[item.to];
       if (perm !== undefined && perm !== null && !can(perm)) return false;
-      const minTier = ROUTE_TIERS[item.to];
-      if (minTier && !tierAtLeast(tier, minTier)) return false;
+
+      // 2. Tier check — skip if the route is in the tier-free allowlist
+      if (!TIER_FREE_ROUTES.has(item.to)) {
+        const minTier = ROUTE_TIERS[item.to];
+        if (minTier && !tierAtLeast(tier, minTier)) return false;
+      }
+
       return true;
     }),
   })).filter((section) => section.items.length > 0);
@@ -116,7 +177,6 @@ export default function Sidebar({ open, onClose }) {
     }
   };
 
-  // Only show the switch button if they actually have an admin role
   const isAdmin = ["Chairman", "Treasurer", "Secretary"].includes(currentMember?.role);
 
   return (
@@ -125,11 +185,6 @@ export default function Sidebar({ open, onClose }) {
         <div className="fixed inset-0 bg-black/40 z-40 hero:hidden" onClick={onClose} aria-hidden="true" />
       )}
 
-      {/* 
-        FIX: Added `h-[100dvh]` for mobile (dynamic viewport height to avoid mobile browser bars issue).
-        Added `max-h-screen` to ensure it never exceeds the screen height.
-        Removed `hero:top-0` constraint mixing; used `lg:sticky` instead of `hero:sticky` for cleaner logic.
-      */}
       <aside className={`fixed lg:sticky top-0 z-50 w-[250px] h-[100dvh] max-h-screen flex flex-col p-4 bg-gradient-to-b from-[#0B1F33] to-[#0A2A2E] text-white overflow-y-auto transition-transform duration-200 lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex items-center justify-between px-2.5 pb-6 pt-1.5 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -142,35 +197,50 @@ export default function Sidebar({ open, onClose }) {
         </div>
 
         <div className="flex-1 overflow-y-auto min-h-0">
-          {visibleSections.map((section) => (
-            <div key={section.label}>
-              <div className="text-[0.68rem] tracking-wider text-white/40 font-semibold mt-3.5 mb-1.5 px-2.5">
-                {section.label.toUpperCase()}
-              </div>
-              {section.items.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.to === "/rewards" || item.to === "/dashboard"}
-                  onClick={onClose}
-                  className={({ isActive }) =>
-                    `relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[0.88rem] font-medium transition ${isActive ? "bg-emerald/15 text-[#7CF0C0] font-semibold before:absolute before:-left-3.5 before:top-2 before:bottom-2 before:w-[3px] before:rounded before:bg-emerald" : "text-white/70 hover:bg-white/5 hover:text-white"}`
-                  }
-                >
-                  <item.icon size={16} strokeWidth={2} className="shrink-0 opacity-85" />
-                  <span className="truncate">{item.label}</span>
-                  {item.badge && (
-                    <span className="ml-auto text-[0.6rem] font-bold bg-gold text-[#3A2A00] px-1.5 py-0.5 rounded-full">{item.badge}</span>
+          {visibleSections.map((section) => {
+            const sectionCount = sectionUnread[section.label] || 0;
+            return (
+              <div key={section.label}>
+                <div className="flex items-center justify-between text-[0.68rem] tracking-wider text-white/40 font-semibold mt-3.5 mb-1.5 px-2.5">
+                  <span>{section.label.toUpperCase()}</span>
+                  {sectionCount > 0 && (
+                    <span className="grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[0.55rem] font-bold text-white ring-1 ring-navy">
+                      {sectionCount > 9 ? '9+' : sectionCount}
+                    </span>
                   )}
-                </NavLink>
-              ))}
-            </div>
-          ))}
+                </div>
+                {section.items.map((item) => {
+                  const route = item.to.split('?')[0];
+                  const unread = unreadByRoute[route] || 0;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.to === "/rewards" || item.to === "/dashboard"}
+                      onClick={onClose}
+                      className={({ isActive }) =>
+                        `relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[0.88rem] font-medium transition ${isActive ? "bg-emerald/15 text-[#7CF0C0] font-semibold before:absolute before:-left-3.5 before:top-2 before:bottom-2 before:w-[3px] before:rounded before:bg-emerald" : "text-white/70 hover:bg-white/5 hover:text-white"}`
+                      }
+                    >
+                      <item.icon size={16} strokeWidth={2} className="shrink-0 opacity-85" />
+                      <span className="truncate flex-1">{item.label}</span>
+                      {unread > 0 && (
+                        <span className="grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[0.55rem] font-bold text-white ring-1 ring-navy">
+                          {unread > 9 ? '9+' : unread}
+                        </span>
+                      )}
+                      {item.badge && unread === 0 && (
+                        <span className="text-[0.6rem] font-bold bg-gold text-[#3A2A00] px-1.5 py-0.5 rounded-full">{item.badge}</span>
+                      )}
+                    </NavLink>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
 
         <div className="mt-auto pt-3.5 px-2.5 border-t border-white/10 flex flex-col gap-3 shrink-0">
-          
-          {/* --- Switch to Member Portal --- */}
           {isAdmin && (
             <Link
               to="/member"

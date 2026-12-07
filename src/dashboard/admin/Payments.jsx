@@ -9,6 +9,22 @@ import { api } from '../../lib/api'
 
 const fmt = (n) => 'KSh ' + Number(n).toLocaleString('en-KE')
 
+// Fuzzy match: check if any word in the sender name matches a member's name
+function findMatchingMember(senderName, members) {
+  if (!senderName || senderName === 'Unknown') return null
+  const senderWords = senderName.toLowerCase().split(/\s+/).filter(Boolean)
+  
+  for (const m of members) {
+    const memberWords = m.name.toLowerCase().split(/\s+/).filter(Boolean)
+    // Match if any word overlaps (e.g., "VINCENT" matches "Vincent Mwangi")
+    const hasOverlap = senderWords.some((sw) =>
+      memberWords.some((mw) => mw === sw || mw.startsWith(sw) || sw.startsWith(mw))
+    )
+    if (hasOverlap) return m
+  }
+  return null
+}
+
 export default function Payments() {
   const { members, recordContribution, refetchMembers } = useChama()
 
@@ -33,10 +49,11 @@ export default function Payments() {
         const codeMatch = desc.match(/\*\*M-Pesa Code:\*\* ([A-Z0-9]+)/)
         const nameMatch = desc.match(/\*\*Sender Name:\*\* (.*)/)
         const isPayout = t.subject.includes('[PAYOUT CONTRIBUTION]')
+        const senderName = nameMatch ? nameMatch[1].trim() : 'Unknown'
         return {
           id: t.id,
           ticketId: t.id,
-          name: nameMatch ? nameMatch[1].trim() : 'Unknown',
+          name: senderName,
           code: codeMatch ? codeMatch[1] : '—',
           amount: amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0,
           time: t.createdAt,
@@ -54,12 +71,17 @@ export default function Payments() {
 
   useEffect(() => { refresh() }, [])
 
+  // Case-insensitive fuzzy search across name, code, and amount
   const filtered = useMemo(() => {
-    if (!query) return submissions
-    const q = query.toLowerCase()
-    return submissions.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q),
-    )
+    const q = query.trim().toLowerCase()
+    if (!q) return submissions
+    return submissions.filter((p) => {
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.code.toLowerCase().includes(q) ||
+        String(p.amount).includes(q)
+      )
+    })
   }, [submissions, query])
 
   const totalPending = submissions.reduce((s, p) => s + Number(p.amount || 0), 0)
@@ -68,15 +90,9 @@ export default function Payments() {
     if (!memberId) return
     setBusyId(payment.id)
     try {
-      // Record the contribution for the member. Use a special period for payouts
-      const period = payment.isPayout
-        ? `payout-${new Date().toISOString().slice(0, 10)}`
-        : null
-
       const res = await recordContribution(memberId, payment.amount, 'mpesa', payment.code)
       if (!res.ok) throw new Error(res.message)
 
-      // Resolve the support ticket
       await api(`/api/support/${payment.ticketId}/status`, {
         method: 'PATCH',
         body: { status: 'resolved' },
@@ -115,8 +131,8 @@ export default function Payments() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name or code…"
-              className="w-48 bg-transparent outline-none placeholder:text-ink-soft"
+              placeholder="Search name, code, or amount…"
+              className="w-56 bg-transparent outline-none placeholder:text-ink-soft"
             />
           </div>
         </div>
@@ -147,8 +163,12 @@ export default function Payments() {
         ) : filtered.length === 0 ? (
           <div className="py-12 text-center">
             <CheckCircle2 size={32} className="mx-auto text-emerald/40 mb-3" />
-            <p className="text-navy font-semibold">All caught up</p>
-            <p className="mt-1 text-sm text-ink-soft">No pending M-Pesa codes to verify.</p>
+            <p className="text-navy font-semibold">
+              {query ? 'No matches found' : 'All caught up'}
+            </p>
+            <p className="mt-1 text-sm text-ink-soft">
+              {query ? `No payments match "${query}".` : 'No pending M-Pesa codes to verify.'}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -164,61 +184,65 @@ export default function Payments() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((p) => (
-                  <tr key={p.id} className="border-b border-line last:border-none hover:bg-paper/50">
-                    <td className="py-3 px-2">
-                      {p.isPayout ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-gold/20 px-2 py-1 text-[0.62rem] font-bold uppercase tracking-wide text-[#8A6417]">
-                          <Trophy size={9} /> Payout
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-forest/10 px-2 py-1 text-[0.62rem] font-bold uppercase tracking-wide text-forest">
-                          <CheckCircle2 size={9} /> Contribution
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3 px-2 text-ink-soft whitespace-nowrap">
-                      {p.time
-                        ? new Date(p.time).toLocaleString('en-GB', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : '—'}
-                    </td>
-                    <td className="py-3 px-2">
-                      <span className="flex items-center gap-1.5 font-medium text-navy">
-                        <Smartphone size={13} className="text-ink-soft" />
-                        {p.name}
-                      </span>
-                    </td>
-                    <td className="py-3 px-2 font-mono font-semibold text-forest">
-                      {fmt(p.amount)}
-                    </td>
-                    <td className="py-3 px-2 font-mono tracking-wider text-navy bg-paper/50 rounded">
-                      {p.code}
-                    </td>
-                    <td className="py-3 px-2">
-                      <div className="flex items-center gap-2">
-                        <select
-                          defaultValue=""
-                          onChange={(e) => handleApprove(p, e.target.value)}
-                          disabled={busyId === p.id}
-                          className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-navy outline-none focus:border-forest disabled:opacity-50"
-                        >
-                          <option value="" disabled>Select member…</option>
-                          {members.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                        </select>
-                        {busyId === p.id && (
-                          <Loader2 size={14} className="animate-spin text-forest" />
+                {filtered.map((p) => {
+                  // Auto-suggest matching member based on the sender name
+                  const suggested = findMatchingMember(p.name, members)
+                  return (
+                    <tr key={p.id} className="border-b border-line last:border-none hover:bg-paper/50">
+                      <td className="py-3 px-2">
+                        {p.isPayout ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-gold/20 px-2 py-1 text-[0.62rem] font-bold uppercase tracking-wide text-[#8A6417]">
+                            <Trophy size={9} /> Payout
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-forest/10 px-2 py-1 text-[0.62rem] font-bold uppercase tracking-wide text-forest">
+                            <CheckCircle2 size={9} /> Contribution
+                          </span>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-3 px-2 text-ink-soft whitespace-nowrap">
+                        {p.time
+                          ? new Date(p.time).toLocaleString('en-GB', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '—'}
+                      </td>
+                      <td className="py-3 px-2">
+                        <span className="flex items-center gap-1.5 font-medium text-navy">
+                          <Smartphone size={13} className="text-ink-soft" />
+                          {p.name}
+                        </span>
+                      </td>
+                      <td className="py-3 px-2 font-mono font-semibold text-forest">
+                        {fmt(p.amount)}
+                      </td>
+                      <td className="py-3 px-2 font-mono tracking-wider text-navy bg-paper/50 rounded">
+                        {p.code}
+                      </td>
+                      <td className="py-3 px-2">
+                        <div className="flex items-center gap-2">
+                          <select
+                            defaultValue={suggested?.id || ''}
+                            onChange={(e) => handleApprove(p, e.target.value)}
+                            disabled={busyId === p.id}
+                            className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-navy outline-none focus:border-forest disabled:opacity-50"
+                          >
+                            <option value="" disabled>Select member…</option>
+                            {members.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name}{m.id === suggested?.id ? ' ✓' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          {busyId === p.id && (
+                            <Loader2 size={14} className="animate-spin text-forest" />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

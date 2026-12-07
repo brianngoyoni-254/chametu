@@ -1,9 +1,11 @@
+import { useMemo } from 'react'
 import { NavLink } from 'react-router-dom'
 import {
   LayoutDashboard, Percent, PiggyBank, ArrowRightLeft, Receipt,
   Heart, User, X, Sparkles, Package, CalendarDays, RefreshCw, Vote,
-  LifeBuoy, LayoutGrid,
+  LifeBuoy,
 } from 'lucide-react'
+import { useNotifications } from '../lib/notifications'
 import logo from '../assets/logos.png'
 
 const GROUPS = [
@@ -37,6 +39,28 @@ const GROUPS = [
 ]
 
 export default function MemberSidebar({ open, onClose, chamaName }) {
+  const { items } = useNotifications()
+
+  const unreadByRoute = useMemo(() => {
+    const map = {}
+    items.forEach((n) => {
+      if (!n.read && n.link) {
+        const route = n.link.split('?')[0]
+        map[route] = (map[route] || 0) + 1
+      }
+    })
+    return map
+  }, [items])
+
+  const sectionUnread = useMemo(() => {
+    const totals = {}
+    GROUPS.forEach((g) => {
+      const sum = g.links.reduce((acc, l) => acc + (unreadByRoute[l.to.split('?')[0]] || 0), 0)
+      if (sum > 0) totals[g.label] = sum
+    })
+    return totals
+  }, [unreadByRoute])
+
   return (
     <>
       {open && (
@@ -95,46 +119,65 @@ export default function MemberSidebar({ open, onClose, chamaName }) {
         </div>
 
         <nav className="flex flex-col gap-5">
-          {GROUPS.map((group) => (
-            <div key={group.label}>
-              <div className="mb-1.5 px-3.5 text-[0.6rem] font-bold uppercase tracking-widest text-white/35">
-                {group.label}
-              </div>
-              <div className="flex flex-col gap-0.5">
-                {group.links.map((l) => (
-                  <NavLink
-                    key={l.to}
-                    to={l.to}
-                    end={l.end}
-                    onClick={onClose}
-                    className={({ isActive }) =>
-                      `group relative flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[0.86rem] font-medium transition-all ${
-                        isActive
-                          ? 'bg-gradient-to-r from-emerald/25 to-emerald/5 font-semibold text-white shadow-[inset_0_0_0_1px_rgba(16,185,129,0.3)]'
-                          : 'text-white/65 hover:bg-white/[0.06] hover:text-white'
-                      }`
-                    }
-                  >
-                    {({ isActive }) => (
-                      <>
-                        {isActive && (
-                          <span className="absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-emerald" />
+          {GROUPS.map((group) => {
+            const sectionCount = sectionUnread[group.label] || 0
+            return (
+              <div key={group.label}>
+                <div className="mb-1.5 flex items-center justify-between px-3.5">
+                  <span className="text-[0.6rem] font-bold uppercase tracking-widest text-white/35">
+                    {group.label}
+                  </span>
+                  {sectionCount > 0 && (
+                    <span className="grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[0.55rem] font-bold text-white ring-1 ring-[#0A2A3E]">
+                      {sectionCount > 9 ? '9+' : sectionCount}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  {group.links.map((l) => {
+                    const route = l.to.split('?')[0]
+                    const unread = unreadByRoute[route] || 0
+                    return (
+                      <NavLink
+                        key={l.to}
+                        to={l.to}
+                        end={l.end}
+                        onClick={onClose}
+                        className={({ isActive }) =>
+                          `group relative flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[0.86rem] font-medium transition-all ${
+                            isActive
+                              ? 'bg-gradient-to-r from-emerald/25 to-emerald/5 font-semibold text-white shadow-[inset_0_0_0_1px_rgba(16,185,129,0.3)]'
+                              : 'text-white/65 hover:bg-white/[0.06] hover:text-white'
+                          }`
+                        }
+                      >
+                        {({ isActive }) => (
+                          <>
+                            {isActive && (
+                              <span className="absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-emerald" />
+                            )}
+                            <l.icon
+                              size={16}
+                              strokeWidth={2}
+                              className={`shrink-0 transition ${
+                                isActive ? 'text-emerald' : 'opacity-80 group-hover:opacity-100'
+                              }`}
+                            />
+                            <span className="flex-1 truncate">{l.label}</span>
+                            {unread > 0 && (
+                              <span className="grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[0.55rem] font-bold text-white ring-1 ring-[#0A2A3E]">
+                                {unread > 9 ? '9+' : unread}
+                              </span>
+                            )}
+                          </>
                         )}
-                        <l.icon
-                          size={16}
-                          strokeWidth={2}
-                          className={`shrink-0 transition ${
-                            isActive ? 'text-emerald' : 'opacity-80 group-hover:opacity-100'
-                          }`}
-                        />
-                        {l.label}
-                      </>
-                    )}
-                  </NavLink>
-                ))}
+                      </NavLink>
+                    )
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </nav>
 
         <div className="mt-auto pt-5">

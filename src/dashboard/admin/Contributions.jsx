@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Search, Settings2, Calendar, X, Save, AlertCircle, Loader2 } from 'lucide-react'
+// src/dashboard/admin/Contributions.jsx
+import { useMemo, useState } from 'react'
+import { Search, Settings2, Calendar, X, Save, AlertCircle, Loader2, User } from 'lucide-react'
 import { toast } from 'sonner'
 import { useChama } from '../../context/ChamaContext'
 
@@ -12,18 +13,12 @@ const badge = {
 
 const fmt = (n) => 'KSh ' + Number(n || 0).toLocaleString('en-KE')
 
-const FREQ_LABEL = {
-  weekly: 'weekly',
-  monthly: 'monthly',
-  quarterly: 'quarterly',
-}
-
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 export default function Contributions() {
   const {
     contributions, recordContribution, isLoadingMembers,
-    chama, setContributionSchedule, setContributionOverride,
+    setContributionSchedule, setContributionOverride,
   } = useChama()
 
   const [query, setQuery] = useState('')
@@ -56,7 +51,7 @@ export default function Contributions() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3.5">
         <div>
-          <h1 className="font-display text-xl text-navy">Contributions</h1>
+          <h1 className="font-display text-xl font-bold text-navy">Contributions</h1>
           <p className="mt-1 text-sm text-ink-soft">
             {fmt(collected)} of {fmt(expected)} this {frequency} ({pct}%)
             {contributions?.period && (
@@ -85,7 +80,7 @@ export default function Contributions() {
         </div>
       </div>
 
-      {/* ---- Schedule summary ---- */}
+      {/* Schedule summary */}
       <div className="rounded-2xl border border-line bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 text-sm">
@@ -118,27 +113,28 @@ export default function Contributions() {
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-line bg-white p-5">
-        <table className="w-full min-w-[640px] text-sm">
+        <table className="w-full min-w-[760px] text-sm">
           <thead>
-            <tr className="border-b border-line text-left text-xs text-ink-soft">
+            <tr className="border-b border-line text-left text-xs text-ink-soft uppercase tracking-wider">
               <th className="py-2">Member</th>
               <th className="py-2">Expected</th>
               <th className="py-2">Paid</th>
               <th className="py-2">Balance</th>
               <th className="py-2">Status</th>
+              <th className="py-2">Paid by</th>
               <th className="py-2" />
             </tr>
           </thead>
           <tbody>
             {isLoadingMembers ? (
-              <tr><td colSpan={6} className="py-8 text-center text-ink-soft">Loading…</td></tr>
+              <tr><td colSpan={7} className="py-8 text-center text-ink-soft">Loading…</td></tr>
             ) : filtered.length === 0 ? (
-              <tr><td colSpan={6} className="py-6 text-center text-ink-soft">
+              <tr><td colSpan={7} className="py-6 text-center text-ink-soft">
                 {rows.length === 0 ? 'No active members yet.' : 'No members match your search.'}
               </td></tr>
             ) : (
               filtered.map((r) => (
-                <tr key={r.memberId} className="border-b border-line last:border-none">
+                <tr key={r.memberId} className="border-b border-line last:border-none hover:bg-paper/50">
                   <td className="py-2.5">
                     <div className="font-medium text-navy">{r.name}</div>
                     <div className="text-[0.72rem] text-ink-soft">{r.role}</div>
@@ -157,6 +153,22 @@ export default function Contributions() {
                     <span className={`rounded-full px-2.5 py-1 text-xs font-semibold uppercase tracking-wide ${badge[r.status]}`}>
                       {r.status === 'done' ? 'Paid' : r.status}
                     </span>
+                  </td>
+                  {/* NEW: Paid by column */}
+                  <td className="py-2.5">
+                    {r.paidBy ? (
+                      <div className="flex items-center gap-1.5 text-forest">
+                        <User size={11} className="text-forest/70" />
+                        <span className="text-[0.8rem] font-medium">{r.paidBy}</span>
+                      </div>
+                    ) : r.paid > 0 ? (
+                      <div className="flex items-center gap-1.5 text-forest">
+                        <User size={11} className="text-forest/70" />
+                        <span className="text-[0.8rem] font-medium">{r.name}</span>
+                      </div>
+                    ) : (
+                      <span className="text-[0.75rem] text-ink-soft/60">—</span>
+                    )}
                   </td>
                   <td className="py-2.5 text-right">
                     <div className="flex items-center justify-end gap-3">
@@ -220,7 +232,6 @@ export default function Contributions() {
   )
 }
 
-/* ---------- Schedule modal ---------- */
 function ScheduleModal({ initial, onClose, onSave }) {
   const [frequency, setFrequency] = useState(initial.frequency || 'monthly')
   const [amount, setAmount] = useState(String(initial.amount || ''))
@@ -274,9 +285,7 @@ function ScheduleModal({ initial, onClose, onSave }) {
             </label>
 
             <label className="block">
-              <span className="mb-1.5 block text-[0.8rem] font-semibold text-navy">
-                Frequency
-              </span>
+              <span className="mb-1.5 block text-[0.8rem] font-semibold text-navy">Frequency</span>
               <select value={frequency} onChange={(e) => setFrequency(e.target.value)} className={inputCls}>
                 <option value="weekly">Weekly</option>
                 <option value="monthly">Monthly</option>
@@ -286,9 +295,7 @@ function ScheduleModal({ initial, onClose, onSave }) {
 
             {frequency === 'weekly' ? (
               <label className="block">
-                <span className="mb-1.5 block text-[0.8rem] font-semibold text-navy">
-                  Due every
-                </span>
+                <span className="mb-1.5 block text-[0.8rem] font-semibold text-navy">Due every</span>
                 <select value={dueWeekday} onChange={(e) => setDueWeekday(e.target.value)} className={inputCls}>
                   {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
                 </select>
@@ -330,7 +337,6 @@ function ScheduleModal({ initial, onClose, onSave }) {
   )
 }
 
-/* ---------- Override modal ---------- */
 function OverrideModal({ member, onClose, onSave }) {
   const [amount, setAmount] = useState(
     member.override != null ? String(member.override) : '',
@@ -340,7 +346,6 @@ function OverrideModal({ member, onClose, onSave }) {
   const submit = async (e) => {
     e.preventDefault()
     setBusy(true)
-    // Empty string clears the override → back to chama default
     await onSave(amount === '' ? null : Number(amount))
     setBusy(false)
   }
@@ -364,9 +369,7 @@ function OverrideModal({ member, onClose, onSave }) {
           </div>
           <div className="px-5 py-4">
             <label className="block">
-              <span className="mb-1.5 block text-[0.8rem] font-semibold text-navy">
-                Amount (KSh)
-              </span>
+              <span className="mb-1.5 block text-[0.8rem] font-semibold text-navy">Amount (KSh)</span>
               <input
                 type="number" min="0" step="100"
                 value={amount} onChange={(e) => setAmount(e.target.value)}

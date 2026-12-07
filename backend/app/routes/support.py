@@ -53,15 +53,18 @@ def create_ticket():
         subject = ticket.get('subject') or ''
         is_contribution_notice = 'Contribution Payment from' in subject
         is_payout_notice = '[PAYOUT CONTRIBUTION]' in subject
+        is_payment = is_contribution_notice or is_payout_notice
         
-        title = 'Payment Confirmation' if (is_contribution_notice or is_payout_notice) else 'New support ticket'
+        title = 'Payment Confirmation' if is_payment else 'New support ticket'
         body = (
             f"{ticket.get('requester') or 'A member'} has submitted a payment confirmation and needs review."
-            if (is_contribution_notice or is_payout_notice)
+            if is_payment
             else f"{ticket.get('requester') or 'A member'} raised a ticket: {ticket.get('subject')}"
         )
-        notif_type = 'success' if (is_contribution_notice or is_payout_notice) else 'warning'
-        event = 'payments' if (is_contribution_notice or is_payout_notice) else 'system'
+        notif_type = 'success' if is_payment else 'warning'
+        event = 'payments' if is_payment else 'system'
+        # NEW: payment tickets route to Payments Tracker, others to Support
+        link = '/dashboard/payments' if is_payment else '/dashboard/support'
         
         notif_svc.notify_chama_admins(
             chama_id=_cid(),
@@ -69,10 +72,10 @@ def create_ticket():
             event=event,
             title=title,
             body=body,
-            link='/dashboard/support',
+            link=link,
         )
         
-        if not (is_contribution_notice or is_payout_notice):
+        if not is_payment:
             notif_svc.notify_member(
                 chama_id=_cid(),
                 user_id=_uid(),
@@ -172,15 +175,18 @@ def create_my_ticket():
         subject = ticket.get('subject') or ''
         is_contribution_notice = 'Contribution Payment from' in subject
         is_payout_notice = '[PAYOUT CONTRIBUTION]' in subject
+        is_payment = is_contribution_notice or is_payout_notice
         
-        title = 'Payment Confirmation' if (is_contribution_notice or is_payout_notice) else 'New support ticket'
+        title = 'Payment Confirmation' if is_payment else 'New support ticket'
         body = (
             f"{ticket.get('requester') or 'A member'} has submitted a payment confirmation and needs review."
-            if (is_contribution_notice or is_payout_notice)
+            if is_payment
             else f"{ticket.get('requester') or 'A member'} raised a ticket: {ticket.get('subject')}"
         )
-        notif_type = 'success' if (is_contribution_notice or is_payout_notice) else 'warning'
-        event = 'payments' if (is_contribution_notice or is_payout_notice) else 'system'
+        notif_type = 'success' if is_payment else 'warning'
+        event = 'payments' if is_payment else 'system'
+        # NEW: payment tickets route to Payments Tracker, others to Support
+        link = '/dashboard/payments' if is_payment else '/dashboard/support'
         
         notif_svc.notify_chama_admins(
             chama_id=_cid(),
@@ -188,7 +194,7 @@ def create_my_ticket():
             event=event,
             title=title,
             body=body,
-            link='/dashboard/support',
+            link=link,
         )
     except Exception:
         logger.exception('Failed to notify admins about member ticket')
