@@ -1,7 +1,7 @@
 // src/dashboard/admin/Payments.jsx
 import { useEffect, useMemo, useState } from 'react'
 import {
-  Search, Smartphone, CheckCircle2, AlertCircle, RefreshCw, Loader2, Trophy
+  Search, Smartphone, CheckCircle2, AlertCircle, RefreshCw, Loader2, Trophy, Check
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useChama } from '../../context/ChamaContext'
@@ -9,14 +9,13 @@ import { api } from '../../lib/api'
 
 const fmt = (n) => 'KSh ' + Number(n).toLocaleString('en-KE')
 
-// Fuzzy match: check if any word in the sender name matches a member's name
+// Fuzzy match: any word overlap between sender name and a member's name
 function findMatchingMember(senderName, members) {
   if (!senderName || senderName === 'Unknown') return null
   const senderWords = senderName.toLowerCase().split(/\s+/).filter(Boolean)
-  
+
   for (const m of members) {
     const memberWords = m.name.toLowerCase().split(/\s+/).filter(Boolean)
-    // Match if any word overlaps (e.g., "VINCENT" matches "Vincent Mwangi")
     const hasOverlap = senderWords.some((sw) =>
       memberWords.some((mw) => mw === sw || mw.startsWith(sw) || sw.startsWith(mw))
     )
@@ -32,6 +31,8 @@ export default function Payments() {
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [busyId, setBusyId] = useState(null)
+  // Track the currently selected member per ticket
+  const [selectedMember, setSelectedMember] = useState({})
 
   const refresh = async () => {
     setLoading(true)
@@ -62,6 +63,14 @@ export default function Payments() {
       })
 
       setSubmissions(payments)
+
+      // Auto-suggest the matched member for each ticket
+      const suggestions = {}
+      payments.forEach((p) => {
+        const match = findMatchingMember(p.name, members)
+        suggestions[p.id] = match?.id || ''
+      })
+      setSelectedMember(suggestions)
     } catch (err) {
       toast.error(err.message || 'Failed to load pending payments')
     } finally {
@@ -69,9 +78,9 @@ export default function Payments() {
     }
   }
 
-  useEffect(() => { refresh() }, [])
+  useEffect(() => { refresh() }, [members.length])
 
-  // Case-insensitive fuzzy search across name, code, and amount
+  // Case-insensitive fuzzy search
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return submissions
@@ -86,8 +95,13 @@ export default function Payments() {
 
   const totalPending = submissions.reduce((s, p) => s + Number(p.amount || 0), 0)
 
-  const handleApprove = async (payment, memberId) => {
-    if (!memberId) return
+  const handleApprove = async (payment) => {
+    const memberId = selectedMember[payment.id]
+    if (!memberId) {
+      toast.error('Select a member first')
+      return
+    }
+
     setBusyId(payment.id)
     try {
       const res = await recordContribution(memberId, payment.amount, 'mpesa', payment.code)
@@ -172,7 +186,7 @@ export default function Payments() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px] text-sm">
+            <table className="w-full min-w-[820px] text-sm">
               <thead>
                 <tr className="border-b border-line text-left text-xs text-ink-soft">
                   <th className="py-3 px-2">Type</th>
@@ -181,12 +195,15 @@ export default function Payments() {
                   <th className="py-3 px-2">Amount</th>
                   <th className="py-3 px-2">M-Pesa Code</th>
                   <th className="py-3 px-2">Match to Member</th>
+                  <th className="py-3 px-2 text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((p) => {
-                  // Auto-suggest matching member based on the sender name
+                  const currentMemberId = selectedMember[p.id] || ''
                   const suggested = findMatchingMember(p.name, members)
+                  const isAutoMatched = suggested && suggested.id === currentMemberId
+
                   return (
                     <tr key={p.id} className="border-b border-line last:border-none hover:bg-paper/50">
                       <td className="py-3 px-2">
@@ -221,24 +238,52 @@ export default function Payments() {
                         {p.code}
                       </td>
                       <td className="py-3 px-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <select
-                            defaultValue={suggested?.id || ''}
-                            onChange={(e) => handleApprove(p, e.target.value)}
+                            value={currentMemberId}
+                            onChange={(e) =>
+                              setSelectedMember((prev) => ({
+                                ...prev,
+                                [p.id]: e.target.value,
+                              }))
+                            }
                             disabled={busyId === p.id}
                             className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-navy outline-none focus:border-forest disabled:opacity-50"
                           >
-                            <option value="" disabled>Select member…</option>
+                            <option value="">Select member…</option>
                             {members.map((m) => (
                               <option key={m.id} value={m.id}>
-                                {m.name}{m.id === suggested?.id ? ' ✓' : ''}
+                                {m.name}
+                                {suggested && m.id === suggested.id ? ' ✓' : ''}
                               </option>
                             ))}
                           </select>
-                          {busyId === p.id && (
-                            <Loader2 size={14} className="animate-spin text-forest" />
+                          {isAutoMatched && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald/10 px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide text-forest"
+                              title="Auto-matched by sender name"
+                            >
+                              <Check size={9} /> Auto
+                            </span>
                           )}
                         </div>
+                      </td>
+                      <td className="py-3 px-2 text-right">
+                        <button
+                          onClick={() => handleApprove(p)}
+                          disabled={busyId === p.id || !currentMemberId}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-forest px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-forest-dark disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {busyId === p.id ? (
+                            <>
+                              <Loader2 size={12} className="animate-spin" /> Verifying…
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 size={12} /> Verify
+                            </>
+                          )}
+                        </button>
                       </td>
                     </tr>
                   )
