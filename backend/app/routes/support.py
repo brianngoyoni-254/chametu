@@ -53,7 +53,8 @@ def create_ticket():
         subject = ticket.get('subject') or ''
         is_contribution_notice = 'Contribution Payment from' in subject
         is_payout_notice = '[PAYOUT CONTRIBUTION]' in subject
-        is_payment = is_contribution_notice or is_payout_notice
+        is_loan_repayment = '[LOAN REPAYMENT]' in subject
+        is_payment = is_contribution_notice or is_payout_notice or is_loan_repayment
         
         title = 'Payment Confirmation' if is_payment else 'New support ticket'
         body = (
@@ -63,7 +64,7 @@ def create_ticket():
         )
         notif_type = 'success' if is_payment else 'warning'
         event = 'payments' if is_payment else 'system'
-        # NEW: payment tickets route to Payments Tracker, others to Support
+        # Payment tickets route to Payments Tracker, others to Support
         link = '/dashboard/payments' if is_payment else '/dashboard/support'
         
         notif_svc.notify_chama_admins(
@@ -99,6 +100,20 @@ def get_ticket(ticket_id):
         return jsonify(ticket), 200
     except ValueError as e:
         return jsonify({'message': str(e)}), 404
+
+
+@support_bp.route('/<ticket_id>', methods=['DELETE'])
+@jwt_required()
+@log_writes(logger, 'support.delete')
+def delete_ticket(ticket_id):
+    """Admin-level delete — can remove any ticket in the chama."""
+    if not _is_admin():
+        return jsonify({'message': 'Unauthorized'}), 403
+    try:
+        support_service.delete_ticket(_cid(), ticket_id, _uid())
+        return jsonify({'message': 'Ticket deleted'}), 200
+    except ValueError as e:
+        return jsonify({'message': str(e)}), 400
 
 
 @support_bp.route('/<ticket_id>/messages', methods=['POST'])
@@ -175,7 +190,8 @@ def create_my_ticket():
         subject = ticket.get('subject') or ''
         is_contribution_notice = 'Contribution Payment from' in subject
         is_payout_notice = '[PAYOUT CONTRIBUTION]' in subject
-        is_payment = is_contribution_notice or is_payout_notice
+        is_loan_repayment = '[LOAN REPAYMENT]' in subject
+        is_payment = is_contribution_notice or is_payout_notice or is_loan_repayment
         
         title = 'Payment Confirmation' if is_payment else 'New support ticket'
         body = (
@@ -185,7 +201,6 @@ def create_my_ticket():
         )
         notif_type = 'success' if is_payment else 'warning'
         event = 'payments' if is_payment else 'system'
-        # NEW: payment tickets route to Payments Tracker, others to Support
         link = '/dashboard/payments' if is_payment else '/dashboard/support'
         
         notif_svc.notify_chama_admins(

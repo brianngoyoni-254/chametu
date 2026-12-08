@@ -9,6 +9,7 @@ from app.models.finance import Transaction, Loan
 from app.models.chama import Member, Chama
 from app.models.user import User
 from app.services import notification_service as notif_svc
+from app.services import ledger_service
 from app.logging_utils import log_writes
 from app.utils.decorators import require_permission
 
@@ -21,7 +22,6 @@ def _fmt_ksh(n):
 
 
 def _loan_availability(member, chama):
-    """Returns (limit, used, available) based on savings × multiplier."""
     multiplier = getattr(chama, 'maxLoanMultiple', None) or 3
     savings = float(member.savings or 0)
     limit = savings * multiplier
@@ -128,14 +128,12 @@ def apply_loan():
 
     chama = Chama.query.get(chama_id)
 
-    # Block if a pending application is already in flight
     pending = Loan.query.filter_by(member_id=member.id, status='pending').first()
     if pending:
         return jsonify({
             "message": "You already have a pending loan application awaiting review."
         }), 400
 
-    # Enforce the savings × multiplier cap across ALL active loans
     limit, used, available = _loan_availability(member, chama)
     if available <= 0:
         return jsonify({
@@ -251,10 +249,10 @@ def repay_loan(loan_id):
     loan = Loan.query.filter_by(id=loan_id, chama_id=chama_id).first()
     if not loan:
         return jsonify({"message": "Loan not found"}), 404
+
     if loan.status not in ('disbursed', 'repaid'):
         return jsonify({"message": "This loan is not active — cannot repay."}), 400
 
-    # Members can only repay their own loans; admins can repay any
     member = Member.query.get(loan.member_id)
     claims = get_jwt()
     is_admin = claims.get('role') in ('Chairman', 'Treasurer', 'Secretary')

@@ -4,6 +4,7 @@ from datetime import datetime
 
 from app import db
 from app.models.support import Ticket, TicketMessage, TicketReadState
+from app.models.chama import Member
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -11,6 +12,7 @@ logger = logging.getLogger(__name__)
 VALID_STATUSES = ('open', 'pending', 'resolved', 'closed')
 VALID_PRIORITIES = ('low', 'normal', 'high', 'urgent')
 VALID_CATEGORIES = ('billing', 'technical', 'account', 'feature', 'other')
+ADMIN_ROLES = ('Chairman', 'Treasurer', 'Secretary')
 
 
 def _iso_utc(dt):
@@ -41,9 +43,9 @@ def _get_unread_count(ticket, user_id, is_superadmin=False):
         return 0
     state = TicketReadState.query.filter_by(ticket_id=ticket.id, user_id=user_id).first()
     cutoff = state.last_read_at if state else datetime.min
-    
+
     target_role = 'requester' if is_superadmin else 'agent'
-    
+
     count = 0
     for m in ticket.messages:
         if m.role == target_role and not m.internal and m.created_at > cutoff:
@@ -109,7 +111,6 @@ def create_ticket(chama_id, user_id, subject, description, category, priority, r
     if not user:
         raise ValueError('User not found')
 
-    # Use provided requester name if available (e.g., Chairman raising on behalf), otherwise user's name
     final_author_name = requester_name.strip() if requester_name and requester_name.strip() else user.name
 
     ticket = Ticket(
@@ -211,9 +212,27 @@ def mark_read(chama_id, ticket_id, user_id):
 
 
 def delete_ticket(chama_id, ticket_id, user_id):
-    t = Ticket.query.filter_by(id=ticket_id, chama_id=chama_id, user_id=user_id).first()
+    """
+    Delete a ticket.
+
+    - Admins (Chairman, Treasurer, Secretary) can delete ANY ticket in their chama.
+    - Regular members can only delete their own tickets.
+    """
+    t = Ticket.query.filter_by(id=ticket_id, chama_id=chama_id).first()
     if not t:
+        raise ValueError('Ticket not found')
+
+    # Check if caller is an admin in this chama
+    member = Member.query.filter_by(user_id=user_id, chama_id=chama_id).first()
+    is_admin = bool(member and member.role in ADMIN_ROLES)
+
+    if not is_admin and t.user_id != user_id:
         raise ValueError('Ticket not found or unauthorized')
+
     db.session.delete(t)
     db.session.commit()
+    logger.info(
+        'ticket deleted: id=%s chama=%s actor=%s (admin=%s)',
+        ticket_id, chama_id, user_id, is_admin,
+    )
     return True

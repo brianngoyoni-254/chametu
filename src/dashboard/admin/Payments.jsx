@@ -1,7 +1,8 @@
 // src/dashboard/admin/Payments.jsx
 import { useEffect, useMemo, useState } from 'react'
 import {
-  Search, Smartphone, CheckCircle2, AlertCircle, RefreshCw, Loader2, Trophy, Check
+  Search, Smartphone, CheckCircle2, AlertCircle, RefreshCw, Loader2,
+  Trophy, Check, Wallet, HandCoins,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useChama } from '../../context/ChamaContext'
@@ -25,13 +26,12 @@ function findMatchingMember(senderName, members) {
 }
 
 export default function Payments() {
-  const { members, recordContribution, refetchMembers } = useChama()
+  const { members, recordContribution, repayLoan, refetchMembers } = useChama()
 
   const [submissions, setSubmissions] = useState([])
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [busyId, setBusyId] = useState(null)
-  // Track the currently selected member per ticket
   const [selectedMember, setSelectedMember] = useState({})
 
   const refresh = async () => {
@@ -41,7 +41,9 @@ export default function Payments() {
       const pending = data.filter(
         (t) =>
           t.status === 'open' &&
-          (t.subject.includes('[CONTRIBUTION]') || t.subject.includes('[PAYOUT CONTRIBUTION]')),
+          (t.subject.includes('[CONTRIBUTION]') ||
+            t.subject.includes('[PAYOUT CONTRIBUTION]') ||
+            t.subject.includes('[LOAN REPAYMENT]')),
       )
 
       const payments = pending.map((t) => {
@@ -49,22 +51,28 @@ export default function Payments() {
         const amountMatch = desc.match(/KSh ([\d,]+)/)
         const codeMatch = desc.match(/\*\*M-Pesa Code:\*\* ([A-Z0-9]+)/)
         const nameMatch = desc.match(/\*\*Sender Name:\*\* (.*)/)
+        const loanIdMatch = desc.match(/\*\*Loan ID:\*\* ([\w-]+)/)
+
         const isPayout = t.subject.includes('[PAYOUT CONTRIBUTION]')
-        const senderName = nameMatch ? nameMatch[1].trim() : 'Unknown'
+        const isLoanRepayment = t.subject.includes('[LOAN REPAYMENT]')
+        const isContribution = t.subject.includes('[CONTRIBUTION]') && !isPayout
+
         return {
           id: t.id,
           ticketId: t.id,
-          name: senderName,
+          name: nameMatch ? nameMatch[1].trim() : 'Unknown',
           code: codeMatch ? codeMatch[1] : '—',
           amount: amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0,
           time: t.createdAt,
           isPayout,
+          isLoanRepayment,
+          isContribution,
+          loanId: loanIdMatch ? loanIdMatch[1] : null,
         }
       })
 
       setSubmissions(payments)
 
-      // Auto-suggest the matched member for each ticket
       const suggestions = {}
       payments.forEach((p) => {
         const match = findMatchingMember(p.name, members)
@@ -80,17 +88,15 @@ export default function Payments() {
 
   useEffect(() => { refresh() }, [members.length])
 
-  // Case-insensitive fuzzy search
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return submissions
-    return submissions.filter((p) => {
-      return (
+    return submissions.filter(
+      (p) =>
         p.name.toLowerCase().includes(q) ||
         p.code.toLowerCase().includes(q) ||
-        String(p.amount).includes(q)
-      )
-    })
+        String(p.amount).includes(q),
+    )
   }, [submissions, query])
 
   const totalPending = submissions.reduce((s, p) => s + Number(p.amount || 0), 0)
@@ -104,17 +110,29 @@ export default function Payments() {
 
     setBusyId(payment.id)
     try {
-      const res = await recordContribution(memberId, payment.amount, 'mpesa', payment.code)
-      if (!res.ok) throw new Error(res.message)
+      if (payment.isLoanRepayment && payment.loanId) {
+        // Repay the loan directly
+        const res = await repayLoan(payment.loanId, payment.amount)
+        if (!res.ok) throw new Error(res.message)
+      } else {
+        // Regular contribution or payout contribution
+        const res = await recordContribution(memberId, payment.amount, 'mpesa', payment.code)
+        if (!res.ok) throw new Error(res.message)
+      }
 
+      // Resolve ticket
       await api(`/api/support/${payment.ticketId}/status`, {
         method: 'PATCH',
         body: { status: 'resolved' },
       })
 
-      toast.success(
-        `${payment.isPayout ? 'Payout payment' : 'Contribution'} of ${fmt(payment.amount)} confirmed!`,
-      )
+      const label = payment.isLoanRepayment
+        ? 'Loan repayment'
+        : payment.isPayout
+        ? 'Payout payment'
+        : 'Contribution'
+
+      toast.success(`${label} of ${fmt(payment.amount)} confirmed!`)
       refresh()
       refetchMembers?.()
     } catch (err) {
@@ -207,13 +225,17 @@ export default function Payments() {
                   return (
                     <tr key={p.id} className="border-b border-line last:border-none hover:bg-paper/50">
                       <td className="py-3 px-2">
-                        {p.isPayout ? (
+                        {p.isLoanRepayment ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2 py-1 text-[0.62rem] font-bold uppercase tracking-wide text-blue-600">
+                            <HandCoins size={9} /> Loan Repayment
+                          </span>
+                        ) : p.isPayout ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-gold/20 px-2 py-1 text-[0.62rem] font-bold uppercase tracking-wide text-[#8A6417]">
                             <Trophy size={9} /> Payout
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-forest/10 px-2 py-1 text-[0.62rem] font-bold uppercase tracking-wide text-forest">
-                            <CheckCircle2 size={9} /> Contribution
+                            <Wallet size={9} /> Contribution
                           </span>
                         )}
                       </td>
@@ -247,8 +269,8 @@ export default function Payments() {
                                 [p.id]: e.target.value,
                               }))
                             }
-                            disabled={busyId === p.id}
-                            className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-navy outline-none focus:border-forest disabled:opacity-50"
+                            disabled={busyId === p.id || p.isLoanRepayment}
+                            className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-navy outline-none focus:border-forest disabled:opacity-60"
                           >
                             <option value="">Select member…</option>
                             {members.map((m) => (
@@ -271,7 +293,7 @@ export default function Payments() {
                       <td className="py-3 px-2 text-right">
                         <button
                           onClick={() => handleApprove(p)}
-                          disabled={busyId === p.id || !currentMemberId}
+                          disabled={busyId === p.id || (!currentMemberId && !p.isLoanRepayment)}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-forest px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-forest-dark disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           {busyId === p.id ? (

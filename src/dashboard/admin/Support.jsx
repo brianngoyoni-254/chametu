@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   LifeBuoy, Plus, MessageSquare, Clock, CheckCircle2, X, Send, Search,
-  Loader2, Lock, Bell, Banknote, ShieldCheck
+  Loader2, Lock, Bell, Banknote, ShieldCheck, Trash2, CheckSquare,
+  Square, Filter, AlertTriangle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useChama } from '../../context/ChamaContext'
@@ -37,6 +38,14 @@ export default function Support() {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
 
+  // Bulk selection
+  const [selectedIds, setSelectedIds] = useState(new Set())
+  const [selectMode, setSelectMode] = useState(false)
+
+  // Confirm modal
+  const [confirmAction, setConfirmAction] = useState(null)
+  // confirmAction = { type: 'delete' | 'clear', count, ticketIds?, onConfirm }
+
   const refresh = async () => {
     try {
       const data = await api('/api/support/')
@@ -69,6 +78,11 @@ export default function Support() {
     resolved: tickets.filter((t) => t.status === 'resolved').length,
     closed: tickets.filter((t) => t.status === 'closed').length,
   }), [tickets])
+
+  const totalUnread = useMemo(
+    () => tickets.reduce((s, t) => s + (t.unreadCount || 0), 0),
+    [tickets],
+  )
 
   const submit = async ({ subject, description, category, priority }) => {
     try {
@@ -130,10 +144,100 @@ export default function Support() {
     }
   }
 
-  const totalUnread = useMemo(
-    () => tickets.reduce((s, t) => s + (t.unreadCount || 0), 0),
-    [tickets],
-  )
+  // ---- Deletion ----
+
+  const deleteTicket = (ticket) => {
+    setConfirmAction({
+      type: 'delete',
+      count: 1,
+      ticketIds: [ticket.id],
+      onConfirm: async () => {
+        try {
+          await api(`/api/support/${ticket.id}`, { method: 'DELETE' })
+          toast.success('Ticket deleted')
+          setTickets((prev) => prev.filter((t) => t.id !== ticket.id))
+          setSelectedIds((prev) => {
+            const next = new Set(prev)
+            next.delete(ticket.id)
+            return next
+          })
+        } catch (err) {
+          toast.error(err.message || 'Failed to delete ticket')
+        }
+      },
+    })
+  }
+
+  const deleteSelected = () => {
+    if (selectedIds.size === 0) return
+    setConfirmAction({
+      type: 'delete',
+      count: selectedIds.size,
+      ticketIds: Array.from(selectedIds),
+      onConfirm: async () => {
+        let success = 0
+        for (const id of selectedIds) {
+          try {
+            await api(`/api/support/${id}`, { method: 'DELETE' })
+            success += 1
+          } catch { /* skip */ }
+        }
+        toast.success(`Deleted ${success} ticket${success === 1 ? '' : 's'}`)
+        setTickets((prev) => prev.filter((t) => !selectedIds.has(t.id)))
+        setSelectedIds(new Set())
+        setSelectMode(false)
+      },
+    })
+  }
+
+  const clearTickets = (scope) => {
+    let toDelete = []
+    if (scope === 'closed') toDelete = tickets.filter((t) => t.status === 'closed')
+    else if (scope === 'resolved_closed') {
+      toDelete = tickets.filter((t) => ['resolved', 'closed'].includes(t.status))
+    } else if (scope === 'all') toDelete = tickets.slice()
+
+    if (toDelete.length === 0) {
+      toast.error('Nothing to clear for that filter.')
+      return
+    }
+
+    setConfirmAction({
+      type: 'clear',
+      count: toDelete.length,
+      ticketIds: toDelete.map((t) => t.id),
+      onConfirm: async () => {
+        let success = 0
+        for (const t of toDelete) {
+          try {
+            await api(`/api/support/${t.id}`, { method: 'DELETE' })
+            success += 1
+          } catch { /* skip */ }
+        }
+        toast.success(`Cleared ${success} ticket${success === 1 ? '' : 's'}`)
+        setTickets((prev) => prev.filter((t) => !toDelete.some((d) => d.id === t.id)))
+        setSelectedIds(new Set())
+        setSelectMode(false)
+      },
+    })
+  }
+
+  const toggleSelect = (id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === filtered.length) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(filtered.map((t) => t.id)))
+    }
+  }
 
   return (
     <div className="mx-auto max-w-[1180px] space-y-5">
@@ -149,12 +253,53 @@ export default function Support() {
             )}
           </p>
         </div>
-        <button
-          onClick={() => setOpen(true)}
-          className="flex items-center gap-1.5 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-forest-dark"
-        >
-          <Plus size={15} /> New ticket
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {/* Clear dropdown */}
+          <div className="relative group">
+            <button className="flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-sm font-semibold text-navy hover:border-forest transition">
+              <Trash2 size={14} /> Clear
+            </button>
+            <div className="absolute right-0 top-full z-20 mt-1 hidden w-56 overflow-hidden rounded-xl border border-line bg-white shadow-lg group-hover:block">
+              <button
+                onClick={() => clearTickets('closed')}
+                className="block w-full px-4 py-2.5 text-left text-[0.84rem] text-navy hover:bg-paper"
+              >
+                Clear closed ({counts.closed})
+              </button>
+              <button
+                onClick={() => clearTickets('resolved_closed')}
+                className="block w-full px-4 py-2.5 text-left text-[0.84rem] text-navy hover:bg-paper"
+              >
+                Clear resolved + closed ({counts.resolved + counts.closed})
+              </button>
+              <div className="h-px bg-line" />
+              <button
+                onClick={() => clearTickets('all')}
+                className="block w-full px-4 py-2.5 text-left text-[0.84rem] font-semibold text-red-600 hover:bg-red-50"
+              >
+                Clear ALL ({counts.all})
+              </button>
+            </div>
+          </div>
+
+          <button
+            onClick={() => { setSelectMode((v) => !v); setSelectedIds(new Set()) }}
+            className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+              selectMode
+                ? 'border-forest bg-forest/5 text-forest'
+                : 'border-line bg-white text-navy hover:border-forest'
+            }`}
+          >
+            <CheckSquare size={14} /> {selectMode ? 'Cancel select' : 'Select'}
+          </button>
+
+          <button
+            onClick={() => setOpen(true)}
+            className="flex items-center gap-1.5 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-forest-dark"
+          >
+            <Plus size={15} /> New ticket
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
@@ -164,8 +309,36 @@ export default function Support() {
         <Kpi label="Total" value={counts.all} tone="bg-line text-ink-soft" Icon={MessageSquare} />
       </div>
 
+      {/* Bulk action bar */}
+      {selectMode && selectedIds.size > 0 && (
+        <div className="flex items-center justify-between rounded-xl border border-forest/30 bg-forest/[0.04] px-4 py-2.5">
+          <span className="text-sm font-semibold text-navy">
+            {selectedIds.size} ticket{selectedIds.size === 1 ? '' : 's'} selected
+          </span>
+          <button
+            onClick={deleteSelected}
+            className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
+          >
+            <Trash2 size={12} /> Delete selected
+          </button>
+        </div>
+      )}
+
       <div className="rounded-2xl border border-line bg-white shadow-sm">
         <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
+          {selectMode && (
+            <button
+              onClick={toggleSelectAll}
+              className="rounded-lg p-1.5 text-ink-soft hover:bg-paper hover:text-navy"
+              title={selectedIds.size === filtered.length ? 'Deselect all' : 'Select all'}
+            >
+              {selectedIds.size === filtered.length && filtered.length > 0 ? (
+                <CheckSquare size={16} className="text-forest" />
+              ) : (
+                <Square size={16} />
+              )}
+            </button>
+          )}
           <div className="flex flex-wrap gap-1.5">
             {[
               { key: 'all', label: 'All' },
@@ -211,45 +384,69 @@ export default function Support() {
           <div className="divide-y divide-line">
             {filtered.map((t) => {
               const unread = t.unreadCount || 0
-              const isPayment = t.subject.includes('[CONTRIBUTION]')
+              const isPayment = t.subject.includes('[CONTRIBUTION]') || t.subject.includes('[PAYOUT CONTRIBUTION]') || t.subject.includes('[LOAN REPAYMENT]')
+              const isSelected = selectedIds.has(t.id)
               return (
-                <button
+                <div
                   key={t.id}
-                  onClick={() => openTicket(t)}
-                  className="flex w-full items-start gap-3 p-4 text-left hover:bg-forest/[0.03] transition"
+                  className={`group flex w-full items-start gap-3 p-4 text-left transition ${isSelected ? 'bg-forest/[0.04]' : 'hover:bg-forest/[0.03]'}`}
                 >
-                  <span className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-lg ${isPayment ? 'bg-emerald/10 text-emerald' : 'bg-forest/10 text-forest'}`}>
-                    {isPayment ? <Banknote size={15} /> : <LifeBuoy size={15} />}
-                    {unread > 0 && (
-                      <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-red-600 px-1 text-[0.58rem] font-bold text-white">
-                        {unread > 9 ? '9+' : unread}
-                      </span>
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[0.7rem] text-ink-soft">{t.id.slice(0, 8)}</span>
-                      <span className={`rounded-md px-2 py-0.5 text-[0.66rem] font-bold ${STATUS_META[t.status].cls}`}>
-                        {STATUS_META[t.status].label}
-                      </span>
-                      <span className={`rounded-md px-2 py-0.5 text-[0.66rem] font-bold ${PRIORITY_META[t.priority]}`}>
-                        {t.priority}
-                      </span>
-                      {isPayment && (
-                        <span className="rounded-md bg-emerald text-white px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide">
-                          Verify Payment
+                  {selectMode && (
+                    <button
+                      onClick={() => toggleSelect(t.id)}
+                      className="mt-1 rounded p-0.5 text-ink-soft hover:text-forest"
+                    >
+                      {isSelected ? (
+                        <CheckSquare size={16} className="text-forest" />
+                      ) : (
+                        <Square size={16} />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => openTicket(t)}
+                    className="flex flex-1 items-start gap-3 min-w-0"
+                  >
+                    <span className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-lg ${isPayment ? 'bg-emerald/10 text-emerald' : 'bg-forest/10 text-forest'}`}>
+                      {isPayment ? <Banknote size={15} /> : <LifeBuoy size={15} />}
+                      {unread > 0 && (
+                        <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-red-600 px-1 text-[0.58rem] font-bold text-white">
+                          {unread > 9 ? '9+' : unread}
                         </span>
                       )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[0.7rem] text-ink-soft">{t.id.slice(0, 8)}</span>
+                        <span className={`rounded-md px-2 py-0.5 text-[0.66rem] font-bold ${STATUS_META[t.status].cls}`}>
+                          {STATUS_META[t.status].label}
+                        </span>
+                        <span className={`rounded-md px-2 py-0.5 text-[0.66rem] font-bold ${PRIORITY_META[t.priority]}`}>
+                          {t.priority}
+                        </span>
+                        {isPayment && (
+                          <span className="rounded-md bg-emerald text-white px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide">
+                            Verify Payment
+                          </span>
+                        )}
+                      </div>
+                      <p className={`mt-1 truncate text-navy ${unread > 0 ? 'font-bold' : 'font-semibold'}`}>
+                        {t.subject}
+                      </p>
+                      <p className="mt-0.5 truncate text-[0.76rem] text-ink-soft">{t.description}</p>
+                      <p className="mt-1 text-[0.7rem] text-ink-soft">
+                        {t.requester ? `${t.requester} · ` : ''}Updated {fmtRelative(t.updatedAt)}
+                      </p>
                     </div>
-                    <p className={`mt-1 truncate text-navy ${unread > 0 ? 'font-bold' : 'font-semibold'}`}>
-                      {t.subject}
-                    </p>
-                    <p className="mt-0.5 truncate text-[0.76rem] text-ink-soft">{t.description}</p>
-                    <p className="mt-1 text-[0.7rem] text-ink-soft">
-                      {t.requester ? `${t.requester} · ` : ''}Updated {fmtRelative(t.updatedAt)}
-                    </p>
-                  </div>
-                </button>
+                  </button>
+                  <button
+                    onClick={() => deleteTicket(t)}
+                    className="rounded-lg p-1.5 text-ink-soft opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                    title="Delete ticket"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               )
             })}
           </div>
@@ -274,6 +471,12 @@ export default function Support() {
           onRefresh={refresh}
         />
       )}
+      {confirmAction && (
+        <ConfirmDialog
+          action={confirmAction}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
     </div>
   )
 }
@@ -288,6 +491,58 @@ function Kpi({ label, value, tone, Icon }) {
         </span>
       </div>
       <div className="mt-2 font-display text-xl font-bold text-navy">{value}</div>
+    </div>
+  )
+}
+
+function ConfirmDialog({ action, onClose }) {
+  const [busy, setBusy] = useState(false)
+
+  const handleConfirm = async () => {
+    setBusy(true)
+    await action.onConfirm()
+    setBusy(false)
+    onClose()
+  }
+
+  const isDeleteAll = action.type === 'clear'
+  const title = isDeleteAll
+    ? `Clear ${action.count} ticket${action.count === 1 ? '' : 's'}?`
+    : `Delete ticket${action.count === 1 ? '' : 's'}?`
+  const body = isDeleteAll
+    ? `This will permanently delete ${action.count} ticket${action.count === 1 ? '' : 's'} from your chama. This action cannot be undone.`
+    : `This ticket will be permanently removed. This action cannot be undone.`
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-line bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start gap-3 p-5">
+          <span className="grid h-10 w-10 flex-none place-items-center rounded-xl bg-red-50 text-red-600">
+            <AlertTriangle size={20} />
+          </span>
+          <div>
+            <h3 className="font-display font-bold text-navy">{title}</h3>
+            <p className="mt-1 text-[0.84rem] leading-relaxed text-ink-soft">{body}</p>
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-line bg-paper/40 px-5 py-3.5">
+          <button
+            onClick={onClose}
+            disabled={busy}
+            className="rounded-xl border border-line bg-white px-4 py-2 text-sm font-semibold text-navy hover:border-navy disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleConfirm}
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+          >
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+            {busy ? 'Deleting…' : 'Delete'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -369,19 +624,15 @@ function TicketModal({ ticket, members, recordContribution, onClose, onReply, on
   const [reply, setReply] = useState('')
   const [isInternal, setIsInternal] = useState(false)
   const [approving, setApproving] = useState(false)
-  
-  // Payment specific state
-  const isPayment = ticket.subject.includes('[CONTRIBUTION]')
+  const isPayment = ticket.subject.includes('[CONTRIBUTION]') || ticket.subject.includes('[PAYOUT CONTRIBUTION]') || ticket.subject.includes('[LOAN REPAYMENT]')
   const [selectedMemberId, setSelectedMemberId] = useState('')
-  
-  // Parse the payment details from the ticket body
+
   const payDetails = useMemo(() => {
     if (!isPayment) return null
     const desc = ticket.description || ''
     const amountMatch = desc.match(/KSh ([\d,]+)/)
     const codeMatch = desc.match(/\*\*M-Pesa Code:\*\* ([A-Z0-9]+)/)
     const nameMatch = desc.match(/\*\*Sender Name:\*\* (.*)/)
-    
     return {
       amount: amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : 0,
       code: codeMatch ? codeMatch[1] : '—',
@@ -389,7 +640,6 @@ function TicketModal({ ticket, members, recordContribution, onClose, onReply, on
     }
   }, [isPayment, ticket.description])
 
-  // Auto-select member based on name match
   useEffect(() => {
     if (payDetails?.name && members) {
       const match = members.find(m => m.name.toLowerCase().includes(payDetails.name.toLowerCase()))
@@ -408,7 +658,7 @@ function TicketModal({ ticket, members, recordContribution, onClose, onReply, on
   const handleApprovePayment = async () => {
     if (!selectedMemberId) return toast.error('Please select the member to credit.')
     if (!payDetails?.amount) return toast.error('Could not parse amount.')
-    
+
     setApproving(true)
     const res = await recordContribution(selectedMemberId, payDetails.amount, 'mpesa', payDetails.code)
     if (res.ok) {
@@ -422,9 +672,7 @@ function TicketModal({ ticket, members, recordContribution, onClose, onReply, on
     }
   }
 
-  const inputCls =
-    'w-full rounded-xl border border-line px-3 py-2 text-sm text-navy outline-none focus:border-forest'
-
+  const inputCls = 'w-full rounded-xl border border-line px-3 py-2 text-sm text-navy outline-none focus:border-forest'
   const statusOptions = ['open', 'pending', 'resolved', 'closed']
 
   return (
@@ -448,7 +696,6 @@ function TicketModal({ ticket, members, recordContribution, onClose, onReply, on
           </button>
         </div>
 
-        {/* If it's a payment ticket, show the Approve UI at the top */}
         {isPayment && (
           <div className="border-b border-line bg-emerald/[0.04] p-5">
             <div className="flex items-center gap-3 mb-4">
@@ -456,11 +703,11 @@ function TicketModal({ ticket, members, recordContribution, onClose, onReply, on
                 <ShieldCheck size={20} />
               </span>
               <div>
-                <h4 className="font-display font-bold text-navy">Verify Contribution</h4>
+                <h4 className="font-display font-bold text-navy">Verify Payment</h4>
                 <p className="text-[0.8rem] text-ink-soft">Match this M-Pesa payment to a member.</p>
               </div>
             </div>
-            
+
             <div className="grid grid-cols-2 gap-3 mb-4 rounded-xl border border-line bg-white p-3">
               <div>
                 <p className="text-[0.65rem] font-bold uppercase tracking-wider text-ink-soft">Amount</p>
@@ -479,8 +726,8 @@ function TicketModal({ ticket, members, recordContribution, onClose, onReply, on
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
               <label className="flex-1">
                 <span className="mb-1.5 block text-[0.72rem] font-semibold text-ink-soft">Select Member to Credit</span>
-                <select 
-                  value={selectedMemberId} 
+                <select
+                  value={selectedMemberId}
                   onChange={(e) => setSelectedMemberId(e.target.value)}
                   className="w-full rounded-xl border border-line px-3 py-2.5 text-sm font-semibold text-navy outline-none focus:border-forest"
                 >
@@ -490,7 +737,7 @@ function TicketModal({ ticket, members, recordContribution, onClose, onReply, on
                   ))}
                 </select>
               </label>
-              <button 
+              <button
                 onClick={handleApprovePayment}
                 disabled={approving || !selectedMemberId}
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-forest px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-forest-dark disabled:opacity-50"
