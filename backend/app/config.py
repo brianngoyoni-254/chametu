@@ -65,14 +65,16 @@ class Config:
     LOG_FILE = os.environ.get("LOG_FILE", "")
     FLASK_ENV = os.environ.get("FLASK_ENV", "development")
 
-    # --- IntaSend ---
-    INTASEND_PUBLISHABLE_KEY = os.environ.get("INTASEND_PUBLISHABLE_KEY", "")
-    INTASEND_SECRET_KEY = os.environ.get("INTASEND_SECRET_KEY", "")
-    INTASEND_TEST_MODE = _bool("INTASEND_TEST_MODE", "false")
-    
-    # Webhook Settings
-    INTASEND_WEBHOOK_URL = os.environ.get("INTASEND_WEBHOOK_URL", "")
-    INTASEND_WEBHOOK_CHALLENGE = os.environ.get("INTASEND_WEBHOOK_CHALLENGE", "")
+    # --- Paystack ---
+    # Test vs live mode is decided by the key itself (sk_test_... / sk_live_...)
+    PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")
+    PAYSTACK_PUBLIC_KEY = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
+    PAYSTACK_BASE_URL = os.environ.get("PAYSTACK_BASE_URL", "https://api.paystack.co")
+
+    # Where hosted checkout links (card / till) send the customer afterwards.
+    # Webhook URL is NOT set here: configure it in the Paystack dashboard
+    # (Settings -> API Keys & Webhooks). Webhooks are signed with the secret key.
+    PAYSTACK_REDIRECT_URL = os.environ.get("PAYSTACK_REDIRECT_URL", "")
 
     BILLING_API_REF_PREFIX = os.environ.get("BILLING_API_REF_PREFIX", "CHMT")
 

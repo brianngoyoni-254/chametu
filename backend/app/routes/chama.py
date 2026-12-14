@@ -15,7 +15,7 @@ from app.models.invite import Invite
 from app.models.contribution import MemberInvite, Contribution
 from app.models.settings import PlatformSettings
 from app.services import member_service, contribution_service, notification_service as notif_svc
-from app.services.intasend import send_stk_push
+from app.services.paystack import send_stk_push
 from app.logging_utils import log_writes
 from app.utils.decorators import require_permission
 

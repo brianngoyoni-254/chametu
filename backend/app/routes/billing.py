@@ -194,11 +194,13 @@ def payment_history():
     return jsonify([svc.serialize(r) for r in rows]), 200
 
 
-@billing_bp.route('/webhook/intasend', methods=['POST'])
-def intasend_webhook():
-    payload = request.get_json(silent=True) or {}
+@billing_bp.route('/webhook/paystack', methods=['POST'])
+def paystack_webhook():
+    # Read the RAW body first: Paystack's HMAC-SHA512 signature is computed over it
+    raw_body = request.get_data()
+    signature = request.headers.get('x-paystack-signature')
     try:
-        status, body = svc.handle_webhook(payload)
+        status, body = svc.handle_webhook(raw_body, signature)
     except Exception:
         logger.exception('billing: webhook processing error')
         return jsonify({'message': 'Error'}), 500
