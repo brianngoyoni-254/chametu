@@ -1,5 +1,6 @@
 # app/services/billing_service.py
 import hmac
+import json
 import logging
 import secrets
 import uuid
@@ -16,9 +17,9 @@ from app.models.pending_signup import PendingSignup
 from app.models.rewards import TierConfig
 from app.models.settings import PlatformSettings
 from app.models.user import User
-from app.services import intasend, rewards_service, signup_service, trial_service
+from app.services import paystack, rewards_service, signup_service, trial_service
 from app.services import notification_service as notif_svc
-from app.services.intasend import friendly_failure_reason
+from app.services.paystack import friendly_failure_reason
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def serialize(p):
 
 
 def start_payment(chama_id, user_id, tier_name, phone_raw):
-    phone = intasend.normalize_phone(phone_raw)
+    phone = paystack.normalize_phone(phone_raw)
     if not phone:
         raise ValueError('Enter a valid Safaricom number, e.g. 0712345678.')
 
@@ -126,19 +127,20 @@ def start_payment(chama_id, user_id, tier_name, phone_raw):
     db.session.commit()
 
     try:
-        res = intasend.stk_push(
+        res = paystack.stk_push(
             phone=phone,
             amount=charge,
             api_ref=payment.api_ref,
             narrative=f'Chametu {tier_name} plan',
             email=(user.email if user else 'support@chametu.co.ke'),
         )
-    except intasend.IntaSendError as exc:
+    except paystack.PaystackError as exc:
         payment.status = 'failed'
         payment.failed_reason = str(exc)[:250]
         db.session.commit()
         raise ValueError(str(exc))
 
+    # invoice_id column now holds the Paystack reference (same value as api_ref)
     payment.invoice_id = res['invoice_id']
     if res['state'] == 'PROCESSING':
         payment.status = 'processing'
@@ -226,8 +228,8 @@ def refresh(payment):
     if payment.status not in OPEN_STATES or not payment.invoice_id:
         return payment
     try:
-        res = intasend.get_status(payment.invoice_id)
-    except intasend.IntaSendError:
+        res = paystack.get_status(payment.invoice_id)
+    except paystack.PaystackError:
         return payment
 
     updated = _apply_state(
@@ -263,33 +265,44 @@ def reconcile_stale_payments():
 
 
 def _verify_with_gateway(invoice_id, payload):
-    state = str(payload.get('state') or '').upper()
-    failed_reason = payload.get('failed_reason')
+    # `payload` is the (signature-verified) webhook `data` object
+    state = paystack.map_state(payload.get('status'))
+    failed_reason = payload.get('gateway_response')
     amount_seen = None
     try:
-        res = intasend.get_status(invoice_id)
-        state = res['state'] or state
+        res = paystack.get_status(invoice_id)
+        if res['state'] != 'PENDING':
+            state = res['state']
         failed_reason = res['failed_reason'] or failed_reason
         amount_seen = _gross_amount(res)
-    except intasend.IntaSendError:
-        logger.warning('Could not verify webhook with IntaSend; using payload')
+    except paystack.PaystackError:
+        logger.warning('Could not verify webhook with Paystack; using payload')
         try:
-            amount_seen = float(payload.get('value') or payload.get('net_amount'))
+            amount_seen = float(payload.get('amount')) / 100.0
         except (TypeError, ValueError):
             amount_seen = None
     return state, failed_reason, amount_seen
 
 
-def handle_webhook(payload):
-    data = payload.get('invoice') or payload.get('data') or payload
-    challenge = payload.get('challenge') or data.get('challenge')
+def handle_webhook(raw_body, signature):
+    # Paystack signs the RAW body (HMAC-SHA512, x-paystack-signature header)
+    if not paystack.verify_signature(raw_body, signature):
+        logger.warning('Webhook rejected (bad/missing signature)')
+        return 401, {'message': 'Invalid signature'}
 
-    if not intasend.verify_challenge(challenge):
-        logger.warning('Webhook rejected (bad/missing challenge)')
-        return 401, {'message': 'Invalid challenge'}
+    try:
+        payload = json.loads((raw_body or b'').decode('utf-8') or '{}')
+    except (ValueError, UnicodeDecodeError):
+        return 400, {'message': 'Invalid payload'}
 
-    api_ref = data.get('api_ref') or ''
-    invoice_id = data.get('invoice_id') or data.get('id')
+    # Only charge events matter here; acknowledge the rest so Paystack doesn't retry
+    event = str(payload.get('event') or '')
+    if not event.startswith('charge.'):
+        return 200, {'ignored': True}
+
+    data = payload.get('data') or {}
+    api_ref = data.get('reference') or ''
+    invoice_id = api_ref   # we send our api_ref as the Paystack reference
     prefix = current_app.config.get('BILLING_API_REF_PREFIX', 'CHMT')
 
     signup = None
@@ -369,7 +382,7 @@ def start_signup_payment(*, name, email, password, phone_raw, chama_name, tier_n
     if not name or not email or len(password or '') < 8:
         raise ValueError('Name, email and a password of at least 8 characters are required.')
 
-    mpesa_phone = intasend.normalize_phone(phone_raw)
+    mpesa_phone = paystack.normalize_phone(phone_raw)
     if not mpesa_phone:
         raise ValueError('Enter a valid Safaricom number, e.g. 0712345678.')
 
@@ -414,19 +427,20 @@ def start_signup_payment(*, name, email, password, phone_raw, chama_name, tier_n
     db.session.commit()
 
     try:
-        res = intasend.stk_push(
+        res = paystack.stk_push(
             phone=mpesa_phone,
             amount=charge,
             api_ref=ps.api_ref,
             narrative=f'Chametu {tier_name} plan',
             email=email,
         )
-    except intasend.IntaSendError as exc:
+    except paystack.PaystackError as exc:
         ps.status = 'failed'
         ps.failed_reason = str(exc)[:250]
         db.session.commit()
         raise ValueError(str(exc))
 
+    # invoice_id column now holds the Paystack reference (same value as api_ref)
     ps.invoice_id = res['invoice_id']
     if res['state'] == 'PROCESSING':
         ps.status = 'processing'
@@ -449,8 +463,8 @@ def refresh_signup(ps):
     if ps.status not in OPEN_STATES or not ps.invoice_id:
         return ps
     try:
-        res = intasend.get_status(ps.invoice_id)
-    except intasend.IntaSendError:
+        res = paystack.get_status(ps.invoice_id)
+    except paystack.PaystackError:
         return ps
 
     updated = _apply_signup_state(
@@ -621,7 +635,7 @@ def _finalize_signup(ps, source):
 def start_trial_signup(*, name, email, password, phone_raw, chama_name, tier_name):
     """
     Create the chama + chairman account immediately and start a 7-day trial.
-    Returns {session, trial, chama}. No IntaSend call.
+    Returns {session, trial, chama}. No Paystack call.
     """
     name = (name or '').strip()
     email = (email or '').lower().strip()
@@ -631,7 +645,7 @@ def start_trial_signup(*, name, email, password, phone_raw, chama_name, tier_nam
     if not name or not email or len(password or '') < 8:
         raise ValueError('Name, email and a password of at least 8 characters are required.')
 
-    mpesa_phone = intasend.normalize_phone(phone_raw)
+    mpesa_phone = paystack.normalize_phone(phone_raw)
     if not mpesa_phone:
         raise ValueError('Enter a valid Safaricom number, e.g. 0712345678.')
 

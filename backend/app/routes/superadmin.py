@@ -1,5 +1,6 @@
 # backend/app/routes/superadmin.py
 import logging
+import uuid
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt
 from werkzeug.security import check_password_hash
@@ -15,7 +16,7 @@ from app.models.settings import PlatformSettings
 from app.models.chat import ChatSession
 from app.models.trial import ChamaTrial
 from app.services.email_service import send_email
-from app.services.intasend import send_stk_push, generate_checkout_link
+from app.services.paystack import send_stk_push, generate_checkout_link
 from app.services import support_service, trial_service
 from app.services import notification_service as notif_svc
 
@@ -201,7 +202,7 @@ def get_all_payments():
         status_map = {'matched': 'paid', 'unmatched': 'pending', 'failed': 'failed'}
         result = []
 
-        # Tier-subscription payments made through IntaSend
+        # Tier-subscription payments made through Paystack
         sub_status = {
             'complete': 'paid', 'pending': 'pending', 'processing': 'pending',
             'failed': 'failed', 'expired': 'failed', 'review': 'failed',
@@ -441,10 +442,11 @@ def request_mpesa():
     chair_name = chair.user.name if chair and chair.user else chama.name
 
     if method == 'stk':
+        # Paystack rejects reused references, so each request gets a unique suffix
         result = send_stk_push(
             phone_number=phone,
             amount=amount,
-            api_ref=f"CHAMETU-SA-{chama_id[:8]}",
+            api_ref=f"CHAMETU-SA-{chama_id[:8]}-{uuid.uuid4().hex[:8].upper()}",
             name=chama.name,
             email=chair_email,
         )
@@ -455,7 +457,7 @@ def request_mpesa():
     if method in ('card', 'till'):
         result = generate_checkout_link(
             amount=amount,
-            api_ref=f"CHAMETU-{method.upper()}-{chama_id[:8]}",
+            api_ref=f"CHAMETU-{method.upper()}-{chama_id[:8]}-{uuid.uuid4().hex[:8].upper()}",
             name=chair_name,
             email=chair_email,
             method="CARD-PAYMENT" if method == 'card' else "M-PESA",
